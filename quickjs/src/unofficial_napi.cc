@@ -25,6 +25,7 @@ extern "C" napi_status NAPI_CDECL node_api_set_prototype(napi_env env,
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <new>
 #include <mutex>
 #include <string>
@@ -909,6 +910,143 @@ extern "C"
     void NAPI_CDECL unofficial_napi_message_drop(unofficial_napi_message message)
     {
         napi_serdes__::release_serialized_value(reinterpret_cast<void *>(message));
+    }
+
+    napi_status NAPI_CDECL unofficial_napi_create_external_sharedarraybuffer(
+        napi_env env,
+        void *data,
+        size_t byte_length,
+        napi_finalize finalize_cb,
+        void *finalize_hint,
+        napi_value *result)
+    {
+        if (!napi_util__::check_env(env) || data == nullptr || result == nullptr)
+            return napi_util__::invalid_arg(env);
+
+        if (!napi_shared_array_buffer__::register_external(
+                env, data, finalize_cb, finalize_hint))
+            return napi_generic_failure;
+
+        JSValue sab = JS_NewArrayBuffer(
+            napi_util__::context(env),
+            static_cast<uint8_t *>(data),
+            byte_length,
+            0,
+            nullptr,
+            nullptr,
+            true);
+        if (JS_IsException(sab))
+        {
+            napi_shared_array_buffer__::unregister_external(
+                env, data, finalize_cb, finalize_hint);
+            return napi_util__::return_pending_if_caught(
+                env, "Failed to create external SharedArrayBuffer");
+        }
+
+        return napi_util__::wrap_owned(env, sab, result);
+    }
+
+    napi_status NAPI_CDECL unofficial_napi_get_external_sharedarraybuffer_info(
+        napi_env env,
+        napi_value value,
+        void **data,
+        size_t *byte_length)
+    {
+        if (!napi_util__::check_env(env) || value == nullptr || data == nullptr ||
+            byte_length == nullptr)
+            return napi_util__::invalid_arg(env);
+
+        JSValueConst inner = napi_quickjs_value_inner(env, value);
+        size_t length = 0;
+        void *backing = JS_GetArrayBuffer(napi_util__::context(env), &length, inner);
+        if (!napi_shared_array_buffer__::is_external(backing))
+            return napi_invalid_arg;
+        *data = backing;
+        *byte_length = length;
+        return napi_ok;
+    }
+
+    napi_status NAPI_CDECL unofficial_napi_create_host_sharedarraybuffer(
+        napi_env env,
+        void *identity,
+        size_t byte_length,
+        unofficial_napi_host_buffer_read_cb read_cb,
+        unofficial_napi_host_buffer_write_cb write_cb,
+        unofficial_napi_host_buffer_atomic_cb atomic_cb,
+        unofficial_napi_host_buffer_wait_cb wait_cb,
+        unofficial_napi_host_buffer_notify_cb notify_cb,
+        napi_finalize finalize_cb,
+        void *callback_hint,
+        napi_value *result)
+    {
+        if (!napi_util__::check_env(env) || identity == nullptr ||
+            read_cb == nullptr || write_cb == nullptr || result == nullptr)
+            return napi_util__::invalid_arg(env);
+
+        if (!napi_shared_array_buffer__::register_host(
+                env, identity, read_cb, write_cb, atomic_cb, wait_cb, notify_cb,
+                finalize_cb, callback_hint))
+            return napi_generic_failure;
+
+        JSValue sab = JS_NewArrayBuffer(
+            napi_util__::context(env), static_cast<uint8_t *>(identity),
+            byte_length, 0, nullptr, nullptr, true);
+        if (JS_IsException(sab))
+        {
+            napi_shared_array_buffer__::unregister_external(
+                env, identity, finalize_cb, callback_hint);
+            return napi_util__::return_pending_if_caught(
+                env, "Failed to create host SharedArrayBuffer");
+        }
+        return napi_util__::wrap_owned(env, sab, result);
+    }
+
+    napi_status NAPI_CDECL unofficial_napi_is_host_arraybuffer(
+        napi_env env,
+        napi_value value,
+        bool *result)
+    {
+        if (!napi_util__::check_env(env) || value == nullptr || result == nullptr)
+            return napi_util__::invalid_arg(env);
+        *result = JS_IsHostArrayBuffer(
+            napi_util__::context(env), napi_quickjs_value_inner(env, value));
+        return napi_ok;
+    }
+
+    napi_status NAPI_CDECL unofficial_napi_read_host_arraybuffer(
+        napi_env env,
+        napi_value value,
+        size_t offset,
+        void *destination,
+        size_t length)
+    {
+        if (!napi_util__::check_env(env) || value == nullptr ||
+            (destination == nullptr && length != 0))
+            return napi_util__::invalid_arg(env);
+        if (JS_HostReadArrayBuffer(napi_util__::context(env),
+                                   napi_quickjs_value_inner(env, value), offset,
+                                   static_cast<uint8_t *>(destination), length) < 0)
+            return napi_util__::return_pending_if_caught(
+                env, "Failed to read host ArrayBuffer");
+        return napi_ok;
+    }
+
+    napi_status NAPI_CDECL unofficial_napi_write_host_arraybuffer(
+        napi_env env,
+        napi_value value,
+        size_t offset,
+        const void *source,
+        size_t length)
+    {
+        if (!napi_util__::check_env(env) || value == nullptr ||
+            (source == nullptr && length != 0))
+            return napi_util__::invalid_arg(env);
+        if (JS_HostWriteArrayBuffer(napi_util__::context(env),
+                                    napi_quickjs_value_inner(env, value), offset,
+                                    static_cast<const uint8_t *>(source), length) < 0)
+            return napi_util__::return_pending_if_caught(
+                env, "Failed to write host ArrayBuffer");
+        return napi_ok;
     }
 
     napi_status NAPI_CDECL unofficial_napi_get_own_non_index_properties(

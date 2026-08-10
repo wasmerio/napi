@@ -356,10 +356,11 @@ std::string napi_util__::to_utf8(JSContext *ctx, JSValueConst value)
 {
   if (ctx == nullptr)
     return {};
-  const char *str = JS_ToCString(ctx, value);
+  size_t length = 0;
+  const char *str = JS_ToCStringLen(ctx, &length, value);
   if (str == nullptr)
     return {};
-  std::string out{str};
+  std::string out{str, length};
   JS_FreeCString(ctx, str);
   return out;
 }
