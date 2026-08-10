@@ -69,10 +69,12 @@ JSValue js_dup_or_undefined(napi_env env, JSContext *ctx, napi_value value)
 
 std::string value_to_string(JSContext *ctx, JSValueConst value)
 {
-  const char *str = JS_ToCString(ctx, value);
+  size_t length = 0;
+  const char *str = JS_ToCStringLen(ctx, &length, value);
   if (str == nullptr)
     return {};
-  std::string out{str};
+  // Keep the whole string: source text may hold NUL characters.
+  std::string out(str, length);
   JS_FreeCString(ctx, str);
   return out;
 }

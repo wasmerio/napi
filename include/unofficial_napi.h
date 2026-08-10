@@ -963,6 +963,80 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_define_lazy_data_proper
     napi_value initializer,
     napi_property_attributes attributes);
 
+// Creates a SharedArrayBuffer over embedder-owned storage. The storage is not
+// copied. Once the backing is registered, its finalizer runs exactly once:
+// after the last clone in every QuickJS environment releases it, or while
+// unwinding a failed buffer construction. The finalizer receives a null env
+// because the creating environment may already have been destroyed.
+NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_create_external_sharedarraybuffer(
+    napi_env env,
+    void* data,
+    size_t byte_length,
+    napi_finalize finalize_cb,
+    void* finalize_hint,
+    napi_value* result);
+
+// Returns the backing of a SharedArrayBuffer created by the API above. Values
+// created by JavaScript or another embedder are rejected.
+NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_get_external_sharedarraybuffer_info(
+    napi_env env,
+    napi_value value,
+    void** data,
+    size_t* byte_length);
+
+typedef int(NAPI_CDECL* unofficial_napi_host_buffer_read_cb)(
+    void* hint, size_t offset, void* destination, size_t length);
+typedef int(NAPI_CDECL* unofficial_napi_host_buffer_write_cb)(
+    void* hint, size_t offset, const void* source, size_t length);
+typedef int(NAPI_CDECL* unofficial_napi_host_buffer_atomic_cb)(
+    void* hint,
+    size_t offset,
+    int operation,
+    int width,
+    uint64_t value,
+    uint64_t replacement,
+    uint64_t* result);
+typedef int(NAPI_CDECL* unofficial_napi_host_buffer_wait_cb)(
+    void* hint,
+    size_t offset,
+    int width,
+    int64_t expected,
+    int64_t timeout_nanos);
+typedef int(NAPI_CDECL* unofficial_napi_host_buffer_notify_cb)(
+    void* hint, size_t offset, uint32_t count);
+
+// Creates a SharedArrayBuffer whose bytes remain owned by the embedder. All
+// QuickJS typed-array and DataView access is routed through the callbacks.
+NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_create_host_sharedarraybuffer(
+    napi_env env,
+    void* identity,
+    size_t byte_length,
+    unofficial_napi_host_buffer_read_cb read_cb,
+    unofficial_napi_host_buffer_write_cb write_cb,
+    unofficial_napi_host_buffer_atomic_cb atomic_cb,
+    unofficial_napi_host_buffer_wait_cb wait_cb,
+    unofficial_napi_host_buffer_notify_cb notify_cb,
+    napi_finalize finalize_cb,
+    void* callback_hint,
+    napi_value* result);
+
+NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_is_host_arraybuffer(
+    napi_env env,
+    napi_value value,
+    bool* result);
+NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_read_host_arraybuffer(
+    napi_env env,
+    napi_value value,
+    size_t offset,
+    void* destination,
+    size_t length);
+NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_write_host_arraybuffer(
+    napi_env env,
+    napi_value value,
+    size_t offset,
+    const void* source,
+    size_t length);
+
 // Whether `object`'s own property `key` (a string or symbol) is still a lazy
 // data property from unofficial_napi_define_lazy_data_properties that no read
 // replaced yet: false for a proxy, an object with a named interceptor, a
