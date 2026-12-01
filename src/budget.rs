@@ -170,6 +170,12 @@ pub enum Pool {
     /// payloads), from creation until they are taken, dropped, or the
     /// context stops.
     SerializedMessage,
+    /// Committed pages of buffers V8 reserves through its page allocator
+    /// rather than the `ArrayBuffer::Allocator`: resizable `ArrayBuffer`s and
+    /// growable `SharedArrayBuffer`s. Charged softly (see
+    /// [`ResourceBudget::try_charge_soft`]): a refused commit surfaces in JS as
+    /// a `RangeError` and does not stop the context.
+    V8BackingPages,
 }
 
 /// Embedder-owned aggregate accounting for byte reservations made by N-API.
@@ -192,6 +198,10 @@ pub trait NapiMemoryAccountant: Send + Sync {
     /// the application. Embedders whose [`try_charge`](Self::try_charge)
     /// stops the application on refusal override it; the default is
     /// `try_charge`.
+    ///
+    /// Page-backed V8 buffers ([`Pool::V8BackingPages`]) are charged here
+    /// too, possibly from V8 background threads: it must not call back into
+    /// V8.
     fn try_charge_soft(&self, bytes: u64) -> bool {
         self.try_charge(bytes)
     }
@@ -244,6 +254,9 @@ pub struct ResourceUsage {
     pub host_transient: u64,
     /// Charged serialized messages ([`Pool::SerializedMessage`]).
     pub serialized_message: u64,
+    /// Committed bytes of page-allocated V8 buffers
+    /// ([`Pool::V8BackingPages`]).
+    pub v8_backing_pages: u64,
     /// V8 heap headroom currently exposed *outside* the budget to isolates
     /// whose growth was refused and that are being terminated (see
     /// [`DEFAULT_HEAP_EMERGENCY_HEADROOM`]). Not part of `mem_charged`.
@@ -308,6 +321,7 @@ pub struct ResourceBudget {
     host_bookkeeping: AtomicU64,
     host_transient: AtomicU64,
     serialized_message: AtomicU64,
+    v8_backing_pages: AtomicU64,
     /// Heap headroom a refused grow step exposes per isolate.
     heap_emergency_headroom: AtomicU64,
     /// Emergency headroom currently exposed, over all stopping isolates. Not
@@ -341,6 +355,10 @@ impl std::fmt::Debug for ResourceBudget {
             .field(
                 "serialized_message",
                 &self.serialized_message.load(Ordering::Acquire),
+            )
+            .field(
+                "v8_backing_pages",
+                &self.v8_backing_pages.load(Ordering::Acquire),
             )
             .field("live_isolates", &self.live_isolates.load(Ordering::Acquire))
             .finish()
@@ -381,6 +399,7 @@ impl ResourceBudget {
             host_bookkeeping: AtomicU64::new(0),
             host_transient: AtomicU64::new(0),
             serialized_message: AtomicU64::new(0),
+            v8_backing_pages: AtomicU64::new(0),
             heap_emergency_headroom: AtomicU64::new(DEFAULT_HEAP_EMERGENCY_HEADROOM),
             v8_heap_emergency: AtomicU64::new(0),
             v8_heap_lease: AtomicU64::new(0),
@@ -399,6 +418,7 @@ impl ResourceBudget {
             host_bookkeeping: AtomicU64::new(0),
             host_transient: AtomicU64::new(0),
             serialized_message: AtomicU64::new(0),
+            v8_backing_pages: AtomicU64::new(0),
             heap_emergency_headroom: AtomicU64::new(DEFAULT_HEAP_EMERGENCY_HEADROOM),
             v8_heap_emergency: AtomicU64::new(0),
             v8_heap_lease: AtomicU64::new(0),
@@ -530,6 +550,7 @@ impl ResourceBudget {
             Pool::HostBookkeeping => &self.host_bookkeeping,
             Pool::HostTransient => &self.host_transient,
             Pool::SerializedMessage => &self.serialized_message,
+            Pool::V8BackingPages => &self.v8_backing_pages,
         }
     }
 
@@ -544,6 +565,7 @@ impl ResourceBudget {
             host_bookkeeping: self.host_bookkeeping.load(Ordering::Acquire),
             host_transient: self.host_transient.load(Ordering::Acquire),
             serialized_message: self.serialized_message.load(Ordering::Acquire),
+            v8_backing_pages: self.v8_backing_pages.load(Ordering::Acquire),
             v8_heap_emergency: self.v8_heap_emergency.load(Ordering::Acquire),
             v8_heap_lease: self.v8_heap_lease.load(Ordering::Acquire),
             live_isolates: self.live_isolates.load(Ordering::Acquire),
@@ -2081,5 +2103,53 @@ mod external_accountant_tests {
         budget.uncharge(Pool::V8HeapReserved, 60);
         assert_eq!(accountant.memory_charged(), 40);
         assert_eq!(budget.snapshot().v8_heap_reserved, 0);
+    }
+
+    /// Counts terminal charges; soft charges must never take that path.
+    struct SoftAccountant {
+        inner: Arc<TestAccountant>,
+        terminal_calls: AtomicU64,
+    }
+
+    impl NapiMemoryAccountant for SoftAccountant {
+        fn memory_limit(&self) -> u64 {
+            self.inner.memory_limit()
+        }
+
+        fn memory_charged(&self) -> u64 {
+            self.inner.memory_charged()
+        }
+
+        fn try_charge(&self, bytes: u64) -> bool {
+            self.terminal_calls.fetch_add(1, Ordering::AcqRel);
+            self.inner.try_charge(bytes)
+        }
+
+        fn try_charge_soft(&self, bytes: u64) -> bool {
+            self.inner.try_charge(bytes)
+        }
+
+        fn uncharge(&self, bytes: u64) {
+            self.inner.uncharge(bytes);
+        }
+    }
+
+    #[test]
+    fn page_backed_buffers_use_the_accountants_soft_path() {
+        let accountant = Arc::new(SoftAccountant {
+            inner: TestAccountant::new(100),
+            terminal_calls: AtomicU64::new(0),
+        });
+        let budget = ResourceBudget::with_accountant(accountant.clone());
+        budget.try_charge_soft(Pool::V8BackingPages, 80).unwrap();
+        let refused = budget
+            .try_charge_soft(Pool::V8BackingPages, 40)
+            .unwrap_err();
+        assert_eq!(refused.pool, Pool::V8BackingPages);
+        assert_eq!(accountant.terminal_calls.load(Ordering::Acquire), 0);
+        assert_eq!(budget.snapshot().v8_backing_pages, 80);
+        budget.uncharge(Pool::V8BackingPages, 80);
+        assert_eq!(budget.snapshot().v8_backing_pages, 0);
+        assert_eq!(budget.memory_charged(), 0);
     }
 }

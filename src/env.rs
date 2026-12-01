@@ -460,6 +460,7 @@ impl NapiEnv {
             if self.host_stopped.load(Ordering::Acquire) {
                 anyhow::bail!("the N-API instance stopped while its V8 lane started");
             }
+            lane.attach_page_accountant(&self.budget);
             self.managed_lane = Some(lane);
         }
         let lane = self.managed_lane.as_ref().expect("the lane was set above");
