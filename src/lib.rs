@@ -6,6 +6,8 @@ mod env;
 mod guest;
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
 mod guest_heap;
+#[cfg(feature = "hook")]
+mod hook;
 mod id_hash;
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
 mod lane;
@@ -13,8 +15,6 @@ mod message;
 mod snapi;
 #[cfg(all(target_arch = "wasm32", feature = "js"))]
 mod snapi_js;
-#[cfg(feature = "wasix")]
-mod wasix;
 use std::fmt::Display;
 
 pub const NAPI_MODULE_NAME: &str = "napi";
@@ -35,10 +35,10 @@ use enum_iterator::Sequence;
 pub(crate) use env::NapiEnv;
 #[cfg(all(target_arch = "wasm32", feature = "js"))]
 pub(crate) use env::{GuestBackingStoreMapping, HostBufferCopy};
+#[cfg(feature = "hook")]
+pub use hook::NapiHook;
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
 pub use lane::{BackgroundTaskScope, ManagedV8Lane, ManagedV8LaneActivator};
-#[cfg(feature = "wasix")]
-pub use wasix::NapiHook;
 
 /// Host capabilities required by the JavaScript-backed N-API implementation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

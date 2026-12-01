@@ -1,17 +1,19 @@
-//! N-API as an instantiation hook of the WASIX v2 runtime.
+//! N-API as an instantiation hook.
 
-use wasixv2_exec::{ExecEnv, InstanceAttachment, InstantiationHook};
-use wasmer::{FunctionEnv, Imports, Instance, Memory, Module, RuntimeError, StoreMut};
+use std::sync::Arc;
+
+use wasmer::{Imports, Instance, Memory, Module, RuntimeError, StoreMut};
+use wasmer_hooks::{InstanceAttachment, InstanceContext, InstantiationHook};
 
 use crate::{NapiCtx, NapiInstantiationState, NapiRuntimeHooks};
 
-/// Gives the guests of a WASIX v2 machine their N-API imports.
+/// Gives guests their N-API imports.
 ///
-/// Register it with the machine's builder
-/// (`MachineBuilder::instantiation_hook`). The machine then asks it for the
-/// imports of every instance it creates: a process's main module, each of its
-/// threads, the images it `execve`s. An instance whose module imports no N-API
-/// function gets nothing and costs nothing.
+/// Register it with what instantiates the guests, such as a WASIX v2 machine's
+/// builder (`MachineBuilder::instantiation_hook`). The machine then asks it for
+/// the imports of every instance it creates: a process's main module, each of
+/// its threads, the images it `execve`s. An instance whose module imports no
+/// N-API function gets nothing and costs nothing.
 ///
 /// Every instance of one hook draws on the hook's [`NapiCtx`]: its budget, its
 /// environment ids and its runtime control. Use one hook per application.
@@ -101,7 +103,7 @@ impl From<NapiRuntimeHooks> for NapiHook {
     }
 }
 
-impl<S: Send + Sync + 'static> InstantiationHook<S> for NapiHook {
+impl InstantiationHook for NapiHook {
     fn provides_import(&self, namespace: &str, name: &str) -> bool {
         NapiCtx::provides_import(namespace, name)
     }
@@ -110,7 +112,7 @@ impl<S: Send + Sync + 'static> InstantiationHook<S> for NapiHook {
         &self,
         module: &Module,
         store: &mut StoreMut<'_>,
-        exec: &FunctionEnv<ExecEnv<S>>,
+        context: &Arc<dyn InstanceContext>,
         imports: &mut Imports,
     ) -> Result<Option<Box<dyn InstanceAttachment>>, RuntimeError> {
         let state = self.add_imports(module, store, imports)?;
@@ -120,21 +122,20 @@ impl<S: Send + Sync + 'static> InstantiationHook<S> for NapiHook {
         Ok(Some(Box::new(Attachment {
             hooks: self.hooks.clone(),
             state,
-            exec: exec.clone(),
+            context: Arc::clone(context),
         })))
     }
 }
 
 /// The N-API half of one instance, from its imports to its end.
-struct Attachment<S> {
+struct Attachment {
     hooks: NapiRuntimeHooks,
     state: NapiInstantiationState,
-    /// The instance's WASIX environment, which knows how far its ABI lets the
-    /// memory grow.
-    exec: FunctionEnv<ExecEnv<S>>,
+    /// The instance's runtime, which knows how far it lets the memory grow.
+    context: Arc<dyn InstanceContext>,
 }
 
-impl<S: Send + Sync + 'static> InstanceAttachment for Attachment<S> {
+impl InstanceAttachment for Attachment {
     fn configure(
         &mut self,
         module: &Module,
@@ -145,11 +146,7 @@ impl<S: Send + Sync + 'static> InstanceAttachment for Attachment<S> {
         // The guest heap claims pages of the guest's memory with the host's
         // own `memory.grow`, which the limit of the guest's ABI does not see:
         // WASIX v1 keeps the top of the address space for itself.
-        let memory_limit = self
-            .exec
-            .as_ref(&*store)
-            .abi()
-            .map(|abi| abi.memory_limit());
+        let memory_limit = self.context.memory_limit(store);
         self.hooks
             .configure_instance_within(
                 module,
@@ -182,8 +179,7 @@ mod tests {
     #[test]
     fn declares_exactly_the_imports_it_provides() {
         let hook = NapiHook::new(NapiCtx::default());
-        let provides =
-            |namespace, name| InstantiationHook::<()>::provides_import(&hook, namespace, name);
+        let provides = |namespace, name| InstantiationHook::provides_import(&hook, namespace, name);
         assert!(provides("napi", "napi_get_undefined"));
         assert!(!provides("napi", "napi_function_of_the_future"));
         assert!(provides(
