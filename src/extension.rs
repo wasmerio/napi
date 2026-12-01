@@ -1,9 +1,9 @@
-//! N-API as an instantiation hook.
+//! N-API as an instance extension.
 
 use std::sync::Arc;
 
 use wasmer::{Imports, Instance, Memory, Module, RuntimeError, StoreMut};
-use wasmer_hooks::{InstanceAttachment, InstanceContext, InstantiationHook};
+use wasmer_extension::{InstanceAttachment, InstanceContext, InstanceExtension};
 
 use crate::{NapiCtx, NapiInstantiationState, NapiRuntimeHooks};
 
@@ -15,8 +15,8 @@ use crate::{NapiCtx, NapiInstantiationState, NapiRuntimeHooks};
 /// its threads, the images it `execve`s. An instance whose module imports no
 /// N-API function gets nothing and costs nothing.
 ///
-/// Every instance of one hook draws on the hook's [`NapiCtx`]: its budget, its
-/// environment ids and its runtime control. Use one hook per application.
+/// Every instance of one extension draws on the extension's [`NapiCtx`]: its budget, its
+/// environment ids and its runtime control. Use one extension per application.
 ///
 /// # What the embedder provides
 ///
@@ -48,19 +48,19 @@ use crate::{NapiCtx, NapiInstantiationState, NapiRuntimeHooks};
 ///   every N-API embedding, a callback that traps is reported and JavaScript
 ///   goes on with `undefined`.
 #[derive(Clone, Debug)]
-pub struct NapiHook {
+pub struct NapiExtension {
     hooks: NapiRuntimeHooks,
 }
 
-impl NapiHook {
-    /// A hook whose instances belong to `context`.
+impl NapiExtension {
+    /// An extension whose instances belong to `context`.
     pub fn new(context: NapiCtx) -> Self {
         Self {
             hooks: context.runtime_hooks(),
         }
     }
 
-    /// A hook over hooks that already exist, such as the managed ones
+    /// An extension over hooks that already exist, such as the managed ones
     /// [`NapiCtxBuilder::build_managed_imports`] returns.
     ///
     /// [`NapiCtxBuilder::build_managed_imports`]: crate::NapiCtxBuilder::build_managed_imports
@@ -73,7 +73,7 @@ impl NapiHook {
         &self.hooks
     }
 
-    /// Adds what `module` imports of this hook's functions to `imports`.
+    /// Adds what `module` imports of this extension's functions to `imports`.
     fn add_imports(
         &self,
         module: &Module,
@@ -97,13 +97,13 @@ impl NapiHook {
     }
 }
 
-impl From<NapiRuntimeHooks> for NapiHook {
+impl From<NapiRuntimeHooks> for NapiExtension {
     fn from(hooks: NapiRuntimeHooks) -> Self {
         Self::from_hooks(hooks)
     }
 }
 
-impl InstantiationHook for NapiHook {
+impl InstanceExtension for NapiExtension {
     fn provides_import(&self, namespace: &str, name: &str) -> bool {
         NapiCtx::provides_import(namespace, name)
     }
@@ -178,8 +178,9 @@ mod tests {
 
     #[test]
     fn declares_exactly_the_imports_it_provides() {
-        let hook = NapiHook::new(NapiCtx::default());
-        let provides = |namespace, name| InstantiationHook::provides_import(&hook, namespace, name);
+        let extension = NapiExtension::new(NapiCtx::default());
+        let provides =
+            |namespace, name| InstanceExtension::provides_import(&extension, namespace, name);
         assert!(provides("napi", "napi_get_undefined"));
         assert!(!provides("napi", "napi_function_of_the_future"));
         assert!(provides(
@@ -202,9 +203,9 @@ mod tests {
                 (memory (export "memory") 1))"#,
         )
         .expect("module compiles");
-        let hook = NapiHook::new(NapiCtx::default());
+        let extension = NapiExtension::new(NapiCtx::default());
         let mut imports = Imports::new();
-        let state = hook
+        let state = extension
             .add_imports(&module, &mut store.as_store_mut(), &mut imports)
             .expect("imports can be prepared");
         assert!(!state.has_session(), "nothing to configure without N-API");

@@ -12,11 +12,11 @@ use wasixv2::{
 use wasmer::sys::LLVM;
 use wasmer::sys::{Cranelift, EngineBuilder, Features};
 use wasmer::{Engine, Module, Store};
-use wasmer_c_api_imports_wasixv2::WasmCapiInstantiationHook;
+use wasmer_c_api_imports_wasixv2::WasmCapiExtension;
 use wasmer_cache::{Cache, FileSystemCache, Hash as CacheHash};
 use wasmer_types::ModuleHash;
 
-use crate::{NapiCtx, NapiHook, budget::ResourceBudget, budget::budgeted_tunables};
+use crate::{NapiCtx, NapiExtension, budget::ResourceBudget, budget::budgeted_tunables};
 
 #[derive(Debug, Clone)]
 pub struct GuestMount {
@@ -529,8 +529,8 @@ async fn run_in_machine(
             engine: engine.clone(),
             compiler,
         }))
-        .instantiation_hook(Arc::new(NapiHook::new(ctx.clone())))
-        .instantiation_hook(Arc::new(WasmCapiInstantiationHook::default()));
+        .instantiation_hook(Arc::new(NapiExtension::new(ctx.clone())))
+        .instantiation_hook(Arc::new(WasmCapiExtension::default()));
     #[cfg(unix)]
     let terminal = use_system_tty.then(HostTerminal::detect).flatten();
     #[cfg(unix)]

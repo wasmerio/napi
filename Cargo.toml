@@ -17,15 +17,15 @@ js = [
   "wasmer/async",
   "wasmer/js-default",
 ]
-# Implements `wasmer_hooks::InstantiationHook` as `NapiHook`, for runtimes that
-# take instantiation hooks (a WASIX v2 machine, for one).
+# Implements `wasmer_extension::InstanceExtension` as `NapiExtension`, for runtimes that
+# take instance extensions (a WASIX v2 machine, for one).
 #
 # With tokio: a guest function that JavaScript calls is polled from inside the
 # task that runs the guest, where tokio's cooperative budget would stop every
 # tokio future after some hundred operations (see `guest/drive.rs`).
-hook = ["dep:wasmer-hooks", "dep:tokio", "tokio/rt"]
+extension = ["dep:wasmer-extension", "dep:tokio", "tokio/rt"]
 cli = [
-  "hook",
+  "extension",
   "dep:wasmer-cache",
   "dep:wasmer-c-api-imports-wasixv2",
   "tokio/rt-multi-thread",
@@ -57,7 +57,7 @@ wasixv2 = { path = "../wasix/api", optional = true }
 wasixv2-dylink = { path = "../wasix/dylink", default-features = false, features = [
   "sys",
 ], optional = true }
-wasmer-hooks = { path = "../hooks", optional = true }
+wasmer-extension = { path = "../extension", optional = true }
 tokio = { version = "1", optional = true }
 enum-iterator = "2.3.0"
 offset-allocator = "0.2.0"

@@ -3,11 +3,11 @@ pub mod budget;
 pub mod cli;
 mod ctx;
 mod env;
+#[cfg(feature = "extension")]
+mod extension;
 mod guest;
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
 mod guest_heap;
-#[cfg(feature = "hook")]
-mod hook;
 mod id_hash;
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
 mod lane;
@@ -35,8 +35,8 @@ use enum_iterator::Sequence;
 pub(crate) use env::NapiEnv;
 #[cfg(all(target_arch = "wasm32", feature = "js"))]
 pub(crate) use env::{GuestBackingStoreMapping, HostBufferCopy};
-#[cfg(feature = "hook")]
-pub use hook::NapiHook;
+#[cfg(feature = "extension")]
+pub use extension::NapiExtension;
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
 pub use lane::{BackgroundTaskScope, ManagedV8Lane, ManagedV8LaneActivator};
 
