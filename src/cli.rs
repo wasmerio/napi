@@ -12,11 +12,11 @@ use wasixv2::{
 use wasmer::sys::LLVM;
 use wasmer::sys::{Cranelift, EngineBuilder, Features};
 use wasmer::{Engine, Module, Store};
-use wasmer_c_api_imports_wasixv2::WasmCapiInstantiationHook;
+use wasmer_c_api_imports_wasixv2::WasmCapiExtension;
 use wasmer_cache::{Cache, FileSystemCache, Hash as CacheHash};
 use wasmer_types::ModuleHash;
 
-use crate::{NapiCtx, NapiHook, budget::ResourceBudget, budget::budgeted_tunables};
+use crate::{NapiCtx, NapiExtension, budget::ResourceBudget, budget::budgeted_tunables};
 
 #[derive(Debug, Clone)]
 pub struct GuestMount {
@@ -153,14 +153,19 @@ impl Loader for CliLoader {
         &'a self,
         _: &'a Engine,
         image: &'a Image,
-    ) -> LocalFuture<'a, std::result::Result<(Engine, Module), LoadError>> {
+    ) -> LocalFuture<'a, std::result::Result<wasixv2::Loaded, LoadError>> {
         Box::pin(async move {
             // The engine of the main module: its budgeted memories and its
             // compiler features.
             let store = Store::new(self.engine.clone());
             let module = load_or_compile_module(&store, image.bytes(), self.compiler)
                 .map_err(LoadError::other)?;
-            Ok((self.engine.clone(), module))
+            let (engine, prepared) = (self.engine.clone(), false);
+            Ok(wasixv2::Loaded {
+                engine,
+                module,
+                prepared,
+            })
         })
     }
 }
@@ -524,8 +529,8 @@ async fn run_in_machine(
             engine: engine.clone(),
             compiler,
         }))
-        .instantiation_hook(Arc::new(NapiHook::new(ctx.clone())))
-        .instantiation_hook(Arc::new(WasmCapiInstantiationHook::default()));
+        .instantiation_hook(Arc::new(NapiExtension::new(ctx.clone())))
+        .instantiation_hook(Arc::new(WasmCapiExtension::default()));
     #[cfg(unix)]
     let terminal = use_system_tty.then(HostTerminal::detect).flatten();
     #[cfg(unix)]
@@ -565,7 +570,10 @@ async fn run_in_machine(
         .context("cannot put the terminal in raw mode")?;
 
     let exit_code = machine
-        .run_module(&engine, &module, config)
+        .run_module(
+            &wasixv2::Loaded::unprepared(engine.clone(), module.clone()),
+            config,
+        )
         .await
         .context("failed to run WASIX module through the machine");
     machine.shutdown().await;

@@ -52,7 +52,7 @@ source revisions, and warm each guest before measuring steady-state throughput.
 ## How a guest runs
 
 The runner starts a WASIX v2 machine and registers N-API with it as an
-instantiation hook (`wasmer_napi::NapiHook`), next to the hook for the
+instance extension (`wasmer_napi::NapiExtension`), next to the one for the
 WebAssembly C API imports. The machine runs WASIX v1 guests through its
 compatibility layer, so the guests the runner ran before still run.
 
@@ -67,7 +67,7 @@ megabytes deep in a debug build.
 JavaScript calls into the guest from inside V8, where the host cannot suspend.
 A guest function called that way runs to its end on the same host thread, which
 sleeps while the function waits in a syscall. The runtime's other threads
-finish the wait. `NapiHook`'s documentation has the consequences for embedders.
+finish the wait. `NapiExtension`'s documentation has the consequences for embedders.
 
 ## WebAssembly in the guest
 

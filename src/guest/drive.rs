@@ -19,7 +19,7 @@
 //! future (a timer, a channel, the result of blocking work) answer "pending"
 //! and wake its task at once, so that the task yields. Here nothing yields: a
 //! callback that makes more syscalls than the budget would be woken and
-//! refused for ever. With the `wasix` feature the call is therefore polled
+//! refused for ever. With the `extension` feature the call is therefore polled
 //! outside tokio's budget.
 //!
 //! Calls nest: a guest function that JavaScript calls can call into
@@ -119,7 +119,7 @@ pub(crate) fn run_to_completion<F: Future>(future: F) -> Option<F::Output> {
     }
 
     // See the module's documentation. Harmless outside a tokio runtime.
-    #[cfg(feature = "wasix")]
+    #[cfg(feature = "extension")]
     let future = tokio::task::unconstrained(future);
     // Pinned here, not in the closure below, which would move it once more.
     let mut future = pin!(future);
@@ -284,7 +284,7 @@ mod tests {
 
     /// More operations than tokio allows a task between two returns to its
     /// scheduler, each finished by another thread.
-    #[cfg(feature = "wasix")]
+    #[cfg(feature = "extension")]
     #[test]
     fn a_call_inside_a_tokio_task_outlasts_the_task_budget() {
         let runtime = tokio::runtime::Builder::new_multi_thread()
