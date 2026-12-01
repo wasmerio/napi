@@ -460,7 +460,18 @@ impl NapiEnv {
             if self.host_stopped.load(Ordering::Acquire) {
                 anyhow::bail!("the N-API instance stopped while its V8 lane started");
             }
-            lane.attach_page_accountant(&self.budget);
+            let wasm = match self.webassembly {
+                crate::WasmPolicy::EnabledMetered(limits) => Some(crate::lane::LaneWasm {
+                    limits,
+                    control: crate::NapiRuntimeControl::new(
+                        Arc::clone(&self.env_registry),
+                        Arc::clone(&self.host_stopped),
+                        Arc::clone(&self.messages),
+                    ),
+                }),
+                _ => None,
+            };
+            lane.attach_page_accountant(&self.budget, wasm);
             self.managed_lane = Some(lane);
         }
         let lane = self.managed_lane.as_ref().expect("the lane was set above");

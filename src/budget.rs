@@ -176,6 +176,54 @@ pub enum Pool {
     /// [`ResourceBudget::try_charge_soft`]): a refused commit surfaces in JS as
     /// a `RangeError` and does not stop the context.
     V8BackingPages,
+    /// Committed pages of V8 WebAssembly memories in contexts with metered
+    /// WebAssembly ([`crate::WasmPolicy::EnabledMetered`]). Charged softly: a
+    /// refused commit fails `memory.grow` (it returns `-1`) or makes
+    /// `new WebAssembly.Memory` throw a `RangeError`.
+    V8WasmMemory,
+    /// Committed V8 WebAssembly code in contexts with metered WebAssembly.
+    /// Charged softly after V8 committed it (from inside V8's code allocator,
+    /// so the embedder must not stop the application there): V8 cannot fail
+    /// a code commit, so a refusal stops the context instead and is reported
+    /// as [`NapiLimitExceeded::WasmCodeMemory`].
+    V8WasmCode,
+}
+
+/// A provider-enforced limit, outside the memory total, whose breach stopped
+/// the application's JavaScript. See
+/// [`NapiMemoryAccountant::limit_exceeded`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NapiLimitExceeded {
+    /// Committed WebAssembly code exceeded the context's code budget
+    /// ([`crate::WasmLimits::code_budget_bytes`]).
+    WasmCodeBudget {
+        /// Committed code bytes when the budget was found exceeded.
+        committed: u64,
+        /// The budget.
+        budget: u64,
+    },
+    /// Committed wasm code did not fit the memory limit. The provider cannot
+    /// refuse a code commit, so it stopped the context; the embedder should
+    /// treat this like an exhausted memory limit.
+    WasmCodeMemory {
+        /// The context's committed (charged) wasm code at the time.
+        committed: u64,
+        /// The memory limit.
+        limit: u64,
+    },
+    /// A wasm code commit of this context took the process's metered wasm
+    /// code past the hard process limit (twice
+    /// [`crate::WasmEngineLimits::process_code_budget_bytes`]). Lazy
+    /// compilation of already admitted modules cannot be refused, so the
+    /// committing context is stopped to keep V8's own process-wide limit,
+    /// whose breach aborts the process, out of reach.
+    WasmProcessCode {
+        /// Process-wide committed wasm code at the time.
+        committed: u64,
+        /// The hard process limit.
+        limit: u64,
+    },
 }
 
 /// Embedder-owned aggregate accounting for byte reservations made by N-API.
@@ -199,11 +247,22 @@ pub trait NapiMemoryAccountant: Send + Sync {
     /// stops the application on refusal override it; the default is
     /// `try_charge`.
     ///
-    /// Page-backed V8 buffers ([`Pool::V8BackingPages`]) are charged here
-    /// too, possibly from V8 background threads: it must not call back into
-    /// V8.
+    /// Page-backed V8 buffers ([`Pool::V8BackingPages`]) and metered
+    /// WebAssembly memory and code ([`Pool::V8WasmMemory`],
+    /// [`Pool::V8WasmCode`]) are charged here too, possibly from V8
+    /// background threads and inside V8's allocators: it must not call back
+    /// into V8 or stop the application.
     fn try_charge_soft(&self, bytes: u64) -> bool {
         self.try_charge(bytes)
+    }
+    /// N-API stopped the application's JavaScript because it exceeded a
+    /// provider-enforced limit that is not part of the memory total. Called
+    /// at most once per limit and context, off V8's allocation path; the
+    /// embedder should treat it like an exhausted memory limit (for example
+    /// end the workload). The default does nothing beyond the stop N-API
+    /// already performed.
+    fn limit_exceeded(&self, limit: NapiLimitExceeded) {
+        let _ = limit;
     }
     fn uncharge(&self, bytes: u64);
 }
@@ -257,6 +316,11 @@ pub struct ResourceUsage {
     /// Committed bytes of page-allocated V8 buffers
     /// ([`Pool::V8BackingPages`]).
     pub v8_backing_pages: u64,
+    /// Committed bytes of metered V8 WebAssembly memories
+    /// ([`Pool::V8WasmMemory`]).
+    pub v8_wasm_memory: u64,
+    /// Committed bytes of metered V8 WebAssembly code ([`Pool::V8WasmCode`]).
+    pub v8_wasm_code: u64,
     /// V8 heap headroom currently exposed *outside* the budget to isolates
     /// whose growth was refused and that are being terminated (see
     /// [`DEFAULT_HEAP_EMERGENCY_HEADROOM`]). Not part of `mem_charged`.
@@ -322,6 +386,8 @@ pub struct ResourceBudget {
     host_transient: AtomicU64,
     serialized_message: AtomicU64,
     v8_backing_pages: AtomicU64,
+    v8_wasm_memory: AtomicU64,
+    v8_wasm_code: AtomicU64,
     /// Heap headroom a refused grow step exposes per isolate.
     heap_emergency_headroom: AtomicU64,
     /// Emergency headroom currently exposed, over all stopping isolates. Not
@@ -360,6 +426,11 @@ impl std::fmt::Debug for ResourceBudget {
                 "v8_backing_pages",
                 &self.v8_backing_pages.load(Ordering::Acquire),
             )
+            .field(
+                "v8_wasm_memory",
+                &self.v8_wasm_memory.load(Ordering::Acquire),
+            )
+            .field("v8_wasm_code", &self.v8_wasm_code.load(Ordering::Acquire))
             .field("live_isolates", &self.live_isolates.load(Ordering::Acquire))
             .finish()
     }
@@ -400,6 +471,8 @@ impl ResourceBudget {
             host_transient: AtomicU64::new(0),
             serialized_message: AtomicU64::new(0),
             v8_backing_pages: AtomicU64::new(0),
+            v8_wasm_memory: AtomicU64::new(0),
+            v8_wasm_code: AtomicU64::new(0),
             heap_emergency_headroom: AtomicU64::new(DEFAULT_HEAP_EMERGENCY_HEADROOM),
             v8_heap_emergency: AtomicU64::new(0),
             v8_heap_lease: AtomicU64::new(0),
@@ -419,6 +492,8 @@ impl ResourceBudget {
             host_transient: AtomicU64::new(0),
             serialized_message: AtomicU64::new(0),
             v8_backing_pages: AtomicU64::new(0),
+            v8_wasm_memory: AtomicU64::new(0),
+            v8_wasm_code: AtomicU64::new(0),
             heap_emergency_headroom: AtomicU64::new(DEFAULT_HEAP_EMERGENCY_HEADROOM),
             v8_heap_emergency: AtomicU64::new(0),
             v8_heap_lease: AtomicU64::new(0),
@@ -551,6 +626,8 @@ impl ResourceBudget {
             Pool::HostTransient => &self.host_transient,
             Pool::SerializedMessage => &self.serialized_message,
             Pool::V8BackingPages => &self.v8_backing_pages,
+            Pool::V8WasmMemory => &self.v8_wasm_memory,
+            Pool::V8WasmCode => &self.v8_wasm_code,
         }
     }
 
@@ -566,9 +643,20 @@ impl ResourceBudget {
             host_transient: self.host_transient.load(Ordering::Acquire),
             serialized_message: self.serialized_message.load(Ordering::Acquire),
             v8_backing_pages: self.v8_backing_pages.load(Ordering::Acquire),
+            v8_wasm_memory: self.v8_wasm_memory.load(Ordering::Acquire),
+            v8_wasm_code: self.v8_wasm_code.load(Ordering::Acquire),
             v8_heap_emergency: self.v8_heap_emergency.load(Ordering::Acquire),
             v8_heap_lease: self.v8_heap_lease.load(Ordering::Acquire),
             live_isolates: self.live_isolates.load(Ordering::Acquire),
+        }
+    }
+
+    /// Reports a provider-enforced limit breach to the embedder accountant,
+    /// if any (see [`NapiMemoryAccountant::limit_exceeded`]).
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    pub(crate) fn notify_limit_exceeded(&self, limit: NapiLimitExceeded) {
+        if let Some(accountant) = &self.accountant {
+            accountant.limit_exceeded(limit);
         }
     }
 

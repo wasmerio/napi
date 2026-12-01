@@ -43,8 +43,8 @@ impl NapiLimits {
 /// Guest environments allocate V8 array buffers in the guest's linear memory,
 /// where they count against the context's memory budget. V8 does not allocate
 /// WebAssembly memories and compiled wasm code that way: they come from V8's
-/// page allocator, outside the guest heap and outside every limit this crate
-/// enforces.
+/// page allocator, outside the guest heap. [`WasmPolicy::EnabledMetered`]
+/// exposes `WebAssembly` with those allocations bounded and charged.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WasmPolicy {
@@ -66,15 +66,58 @@ pub enum WasmPolicy {
     /// (by default 4 GiB for each 32-bit memory without a declared maximum)
     /// and commit memory as they grow, compile and commit executable wasm
     /// code, also on V8 background threads, and use compiler working memory
-    /// that grows with the module size. None of it is charged to
-    /// [`NapiLimits::total_memory_bytes`], to a [`NapiMemoryAccountant`] or to
-    /// any other limit of the context; only process-wide V8 flags bound it.
-    /// It also exposes V8's wasm compilers to guest code.
+    /// that grows with the module size. Nothing caps these, and compiled code
+    /// is not charged to [`NapiLimits::total_memory_bytes`], to a
+    /// [`NapiMemoryAccountant`] or to any other limit of the context (in a
+    /// managed context, committed wasm memory pages are charged like other
+    /// page-backed buffers); only process-wide V8 flags bound it. It also
+    /// exposes V8's wasm compilers to guest code. Prefer
+    /// [`WasmPolicy::EnabledMetered`] for untrusted code.
     ///
     /// Realms follow their own `allow_code_gen_wasm` option (`vm`'s
     /// `codeGeneration.wasm`).
     #[default]
     EnabledUnmetered,
+    /// V8's `WebAssembly` with wasm memory and code bounded and charged to the
+    /// context's budget.
+    ///
+    /// Requires a managed context ([`NapiCtxBuilder::build_managed_imports`]):
+    /// accounting is attributed through the instance's V8 lane. It also
+    /// requires the process-wide engine limits ([`configure_wasm_engine`])
+    /// before the first environment of the process is created. Without
+    /// either, creating an environment fails.
+    ///
+    /// * Wasm memories: committed pages are charged softly to
+    ///   [`Pool::V8WasmMemory`](crate::Pool::V8WasmMemory): a refused commit
+    ///   makes `memory.grow` return `-1` and `new WebAssembly.Memory` throw a
+    ///   `RangeError`; the application keeps running. Reserved address space
+    ///   is not charged but bounded per memory
+    ///   ([`WasmEngineLimits::max_memory_pages`]) and per context
+    ///   ([`WasmLimits::max_memories`], [`WasmLimits::max_reserved_bytes`]);
+    ///   a reservation over a cap is a `RangeError`.
+    /// * Wasm code: committed code is charged (softly) to
+    ///   [`Pool::V8WasmCode`](crate::Pool::V8WasmCode) after V8 committed it
+    ///   (V8 cannot fail a code commit). If that charge is refused, or the
+    ///   context's committed code exceeds [`WasmLimits::code_budget_bytes`],
+    ///   the context is stopped like one whose heap growth was refused and
+    ///   the embedder is told through
+    ///   [`NapiMemoryAccountant::limit_exceeded`]. New compilations are
+    ///   refused with a `CompileError` while the context or the process
+    ///   ([`WasmEngineLimits::process_code_budget_bytes`]) is at its code
+    ///   budget; a context whose commit takes the process past twice that
+    ///   budget is stopped. A context can overshoot its code budget by the
+    ///   function being compiled when it is crossed: up to about 38 MiB of
+    ///   baseline code for a function at V8's size limit. Module size,
+    ///   function count and table size are capped by the engine limits.
+    ///
+    /// Not charged: compiler working memory (bounded by the module size cap),
+    /// V8's wasm metadata, and code pointer table entries (bounded by the
+    /// function cap). Import wrapper code is shared by all contexts of the
+    /// process; each wrapper page is charged to the context that first
+    /// committed it while that context lives. Realms follow their own
+    /// `allow_code_gen_wasm` option, as with [`WasmPolicy::EnabledUnmetered`],
+    /// and are metered with their environment.
+    EnabledMetered(WasmLimits),
 }
 
 impl WasmPolicy {
@@ -84,7 +127,124 @@ impl WasmPolicy {
         match self {
             Self::Restricted => 0,
             Self::EnabledUnmetered => 1,
+            Self::EnabledMetered(_) => 2,
         }
+    }
+}
+
+/// Per-context limits of [`WasmPolicy::EnabledMetered`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct WasmLimits {
+    /// Live wasm memories the context may have at once (default 64). Each
+    /// memory is a few kernel memory mappings, so this bounds the context's
+    /// share of the process's mappings.
+    pub max_memories: u32,
+    /// Address space all live wasm memories of the context may reserve
+    /// (`None`, the default: 8 times the context's memory limit, unbounded
+    /// for an unlimited budget). V8 retries a refused reservation with a
+    /// smaller maximum, so memories still get created while it fits.
+    pub max_reserved_bytes: Option<u64>,
+    /// Committed wasm code past which the context is stopped (default
+    /// 64 MiB).
+    pub code_budget_bytes: u64,
+}
+
+impl Default for WasmLimits {
+    fn default() -> Self {
+        Self {
+            max_memories: 64,
+            max_reserved_bytes: None,
+            code_budget_bytes: 64 * 1024 * 1024,
+        }
+    }
+}
+
+impl WasmLimits {
+    /// The reserved-address-space cap for a context with `memory_limit`.
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    pub(crate) fn reserved_bytes_cap(&self, memory_limit: u64) -> u64 {
+        self.max_reserved_bytes
+            .unwrap_or_else(|| memory_limit.saturating_mul(8))
+    }
+}
+
+/// Process-wide V8 WebAssembly limits, see [`configure_wasm_engine`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct WasmEngineLimits {
+    /// Maximum size of one wasm memory in 64 KiB pages, for 32- and 64-bit
+    /// memories (default 16384, 1 GiB; at most 65536). V8 reserves address
+    /// space for a memory's maximum up front, so this bounds every
+    /// reservation, and `memory.grow` past it returns `-1`.
+    pub max_memory_pages: u32,
+    /// Maximum wasm module size in bytes (default 16 MiB, between 16 bytes
+    /// and 1 GiB). Larger modules are refused with a `RangeError` before
+    /// compilation. This also bounds compiler working memory.
+    pub max_module_bytes: u64,
+    /// Maximum functions per module (default 100,000, at most 1,000,000).
+    pub max_functions: u32,
+    /// Compile with the baseline compiler only (default `true`): no
+    /// optimizing tier-up jobs on the context's background lane, whose
+    /// compile time and memory are not bounded per function.
+    pub liftoff_only: bool,
+    /// Committed wasm code in the whole process past which new compilations
+    /// in metered contexts are refused with a `CompileError` (default
+    /// 1 GiB, between 1 MiB and 1.5 GiB). Lazy compilation of already
+    /// admitted modules cannot be refused; a metered context whose code
+    /// commit takes the process past twice this budget is stopped (see
+    /// [`NapiLimitExceeded::WasmProcessCode`](crate::NapiLimitExceeded)).
+    /// Both keep V8's own process-wide code limit (4095 MiB), whose breach
+    /// aborts the process, out of reach.
+    pub process_code_budget_bytes: u64,
+    /// Maximum entries per wasm table (default 1,000,000, at most
+    /// 10,000,000). Tables live on the V8 heap, where a single allocation
+    /// larger than the heap's headroom is fatal for the process.
+    pub max_table_size: u32,
+}
+
+impl Default for WasmEngineLimits {
+    fn default() -> Self {
+        Self {
+            max_memory_pages: 16384,
+            max_module_bytes: 16 * 1024 * 1024,
+            max_functions: 100_000,
+            liftoff_only: true,
+            process_code_budget_bytes: 1024 * 1024 * 1024,
+            max_table_size: 1_000_000,
+        }
+    }
+}
+
+/// Applies process-wide V8 WebAssembly limits; required for
+/// [`WasmPolicy::EnabledMetered`].
+///
+/// V8 flags are process-wide and frozen when V8 initializes, which happens
+/// when the first environment of the process is created, so call this
+/// before that (for example at embedder startup). The limits apply to every
+/// context of the process, whatever its policy, and they do not create the
+/// V8 platform. Calling it again with the same limits succeeds; different
+/// limits fail once V8 runs. Out-of-range values are rejected.
+///
+/// Metered contexts run in the managed runtime, whose flags disable V8's
+/// process-wide cache of compiled wasm modules, which would share code
+/// between contexts.
+#[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+pub fn configure_wasm_engine(limits: &WasmEngineLimits) -> Result<()> {
+    let config = crate::snapi::SnapiWasmEngineConfig {
+        size: std::mem::size_of::<crate::snapi::SnapiWasmEngineConfig>() as u32,
+        max_memory_pages: limits.max_memory_pages,
+        max_module_bytes: limits.max_module_bytes,
+        max_functions: limits.max_functions,
+        liftoff_only: u32::from(limits.liftoff_only),
+        process_code_budget_bytes: limits.process_code_budget_bytes,
+        max_table_size: limits.max_table_size,
+        reserved: 0,
+    };
+    match unsafe { crate::snapi::snapi_v8_configure_wasm_engine(&config) } {
+        0 => Ok(()),
+        1 => bail!("invalid WebAssembly engine limits: {limits:?}"),
+        _ => bail!("the V8 runtime already started with different WebAssembly engine limits"),
     }
 }
 
@@ -175,6 +335,27 @@ pub struct NapiRuntimeControl {
 }
 
 impl NapiRuntimeControl {
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    pub(crate) fn new(
+        envs: Arc<Mutex<crate::env::EnvRegistry>>,
+        host_stopped: Arc<AtomicBool>,
+        messages: Arc<crate::message::PendingMessages>,
+    ) -> Self {
+        Self {
+            envs,
+            host_stopped,
+            messages,
+        }
+    }
+
+    /// Sets the sticky stop flag without touching the isolates: imports and
+    /// isolates created later are refused. [`Self::terminate_all`] completes
+    /// the stop.
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    pub(crate) fn mark_stopped(&self) {
+        self.host_stopped.store(true, Ordering::Release);
+    }
+
     /// Permanently stop every currently-live V8 isolate owned by this context.
     ///
     /// Embedders call this both when the app exceeded its memory budget and
@@ -304,7 +485,8 @@ impl NapiCtxBuilder {
     /// [`WasmPolicy::Restricted`], because no limit of the context covers
     /// unmetered WebAssembly; such an embedder enables it explicitly. (The
     /// host-JavaScript backend cannot restrict it and always defaults to
-    /// [`WasmPolicy::EnabledUnmetered`].)
+    /// [`WasmPolicy::EnabledUnmetered`].) Prefer [`WasmPolicy::EnabledMetered`]
+    /// to enable it in a managed context.
     pub fn webassembly(mut self, policy: WasmPolicy) -> Self {
         self.webassembly = Some(policy);
         self
@@ -948,6 +1130,10 @@ mod tests {
         // NapiWebAssemblyPolicy in v8/src/internal/napi_wasm_policy.h.
         assert_eq!(super::WasmPolicy::Restricted.bridge_code(), 0);
         assert_eq!(super::WasmPolicy::EnabledUnmetered.bridge_code(), 1);
+        assert_eq!(
+            super::WasmPolicy::EnabledMetered(super::WasmLimits::default()).bridge_code(),
+            2
+        );
 
         let mut store = Store::default();
         let module = compile_wat(
@@ -960,6 +1146,7 @@ mod tests {
         for policy in [
             super::WasmPolicy::Restricted,
             super::WasmPolicy::EnabledUnmetered,
+            super::WasmPolicy::EnabledMetered(super::WasmLimits::default()),
         ] {
             let ctx = NapiCtx::builder().webassembly(policy).build();
             assert_eq!(ctx.webassembly_policy(), policy);
