@@ -719,7 +719,7 @@ fn guest_unofficial_napi_cancel_terminate_execution(
     napi_env: u32,
 ) -> i32 {
     let env_handle = snapi_env(&env, napi_env);
-    if env.data().host_stopped() {
+    if env.data().stopped_for_guest() {
         unsafe {
             snapi_bridge_unofficial_stop_execution(env_handle);
         }

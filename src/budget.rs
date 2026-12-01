@@ -257,8 +257,11 @@ pub trait NapiMemoryAccountant: Send + Sync {
     }
     /// N-API stopped the application's JavaScript because it exceeded a
     /// provider-enforced limit that is not part of the memory total. Called
-    /// at most once per limit and context, off V8's allocation path; the
-    /// embedder should treat it like an exhausted memory limit (for example
+    /// at most once per limit and context, off V8's allocation path, and
+    /// before a guest N-API call that observed the stop returns. A guest
+    /// that exits without such a call is reported to by the time its N-API
+    /// state (the store's function environment) is dropped. The embedder
+    /// should treat it like an exhausted memory limit (for example
     /// end the workload). The default does nothing beyond the stop N-API
     /// already performed.
     fn limit_exceeded(&self, limit: NapiLimitExceeded) {
@@ -397,6 +400,38 @@ pub struct ResourceBudget {
     v8_heap_lease: AtomicU64,
     /// Live V8 isolates (envs), counted against `max_envs`.
     live_isolates: AtomicUsize,
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    limit_reports: LimitReports,
+}
+
+/// Provider-enforced limit breaches not yet reported to the embedder. They
+/// are queued from inside V8 and delivered off its locks, by the stop helper,
+/// the stopped guest's next import return or the guest's teardown,
+/// whichever comes first.
+#[derive(Default)]
+#[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+struct LimitReports {
+    /// Only held to push or take, never across a callback.
+    queue: std::sync::Mutex<Vec<LimitReport>>,
+    /// Reports queued or still being delivered: raised with the push, under
+    /// the queue lock, and dropped only once the accountant returned, so
+    /// zero means every earlier report arrived.
+    undelivered: AtomicUsize,
+    /// Serializes delivery: a caller that finds reports in flight waits.
+    delivering: std::sync::Mutex<()>,
+}
+
+/// A queued [`NapiLimitExceeded`], with anything that needs the embedder
+/// left to resolve at delivery.
+#[derive(Clone, Copy, Debug)]
+#[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+pub(crate) enum LimitReport {
+    Exceeded(NapiLimitExceeded),
+    /// [`NapiLimitExceeded::WasmCodeMemory`] against the memory limit, which
+    /// is the embedder's to answer.
+    WasmCodeMemory {
+        committed: u64,
+    },
 }
 
 impl std::fmt::Debug for ResourceBudget {
@@ -477,6 +512,8 @@ impl ResourceBudget {
             v8_heap_emergency: AtomicU64::new(0),
             v8_heap_lease: AtomicU64::new(0),
             live_isolates: AtomicUsize::new(0),
+            #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+            limit_reports: LimitReports::default(),
         })
     }
 
@@ -498,6 +535,8 @@ impl ResourceBudget {
             v8_heap_emergency: AtomicU64::new(0),
             v8_heap_lease: AtomicU64::new(0),
             live_isolates: AtomicUsize::new(0),
+            #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+            limit_reports: LimitReports::default(),
         }
     }
 
@@ -651,12 +690,71 @@ impl ResourceBudget {
         }
     }
 
-    /// Reports a provider-enforced limit breach to the embedder accountant,
-    /// if any (see [`NapiMemoryAccountant::limit_exceeded`]).
+    /// Queues a provider-enforced limit breach for the embedder accountant,
+    /// if any (see [`NapiMemoryAccountant::limit_exceeded`]). Safe under V8's
+    /// locks: it takes a leaf lock and never calls the embedder.
     #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
-    pub(crate) fn notify_limit_exceeded(&self, limit: NapiLimitExceeded) {
-        if let Some(accountant) = &self.accountant {
-            accountant.limit_exceeded(limit);
+    pub(crate) fn queue_limit_exceeded(&self, limit: LimitReport) {
+        if self.accountant.is_none() {
+            return;
+        }
+        let reports = &self.limit_reports;
+        let mut queue = reports
+            .queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        queue.push(limit);
+        reports.undelivered.fetch_add(1, Ordering::Release);
+    }
+
+    /// Reports every queued breach to the embedder exactly once, after any
+    /// delivery already in progress, so the guest never runs on after its
+    /// JavaScript was stopped before the embedder knows why. Calls the
+    /// embedder, so it must not run inside V8's allocation callbacks or
+    /// under N-API's own locks; no N-API lock is held across the call, so
+    /// the accountant may use this budget and limits may be queued
+    /// meanwhile. It must not deliver again from inside the callback.
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    pub(crate) fn deliver_limits_exceeded(&self) {
+        let reports = &self.limit_reports;
+        if reports.undelivered.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let Some(accountant) = &self.accountant else {
+            return;
+        };
+        let _delivering = reports
+            .delivering
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Drain to empty: the accountant may queue more reports meanwhile.
+        loop {
+            let queued = std::mem::take(
+                &mut *reports
+                    .queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            if queued.is_empty() {
+                return;
+            }
+            for report in queued {
+                let limit = match report {
+                    LimitReport::Exceeded(limit) => limit,
+                    LimitReport::WasmCodeMemory { committed } => {
+                        NapiLimitExceeded::WasmCodeMemory {
+                            committed,
+                            limit: self.memory_limit(),
+                        }
+                    }
+                };
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    accountant.limit_exceeded(limit)
+                }));
+                // Release: a caller that then reads zero sees the report's
+                // effects.
+                reports.undelivered.fetch_sub(1, Ordering::Release);
+            }
         }
     }
 
@@ -2239,5 +2337,184 @@ mod external_accountant_tests {
         budget.uncharge(Pool::V8BackingPages, 80);
         assert_eq!(budget.snapshot().v8_backing_pages, 0);
         assert_eq!(budget.memory_charged(), 0);
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    mod limit_reports {
+        use super::*;
+
+        struct CountingReporter {
+            inner: Arc<TestAccountant>,
+            limit_queries: AtomicUsize,
+            reports: AtomicUsize,
+            last: std::sync::Mutex<Option<NapiLimitExceeded>>,
+        }
+
+        impl CountingReporter {
+            fn new() -> Arc<Self> {
+                Arc::new(Self {
+                    inner: TestAccountant::new(100),
+                    limit_queries: AtomicUsize::new(0),
+                    reports: AtomicUsize::new(0),
+                    last: std::sync::Mutex::new(None),
+                })
+            }
+        }
+
+        impl NapiMemoryAccountant for CountingReporter {
+            fn memory_limit(&self) -> u64 {
+                self.limit_queries.fetch_add(1, Ordering::AcqRel);
+                self.inner.memory_limit()
+            }
+            fn memory_charged(&self) -> u64 {
+                self.inner.memory_charged()
+            }
+            fn try_charge(&self, bytes: u64) -> bool {
+                self.inner.try_charge(bytes)
+            }
+            fn uncharge(&self, bytes: u64) {
+                self.inner.uncharge(bytes);
+            }
+            fn limit_exceeded(&self, limit: NapiLimitExceeded) {
+                *self.last.lock().unwrap() = Some(limit);
+                self.reports.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+
+        /// Reports are queued under V8's locks, so the embedder is asked for the
+        /// memory limit only at delivery.
+        #[test]
+        fn code_memory_reports_resolve_the_limit_at_delivery() {
+            let reporter = CountingReporter::new();
+            let budget = ResourceBudget::with_accountant(reporter.clone());
+            let queries = reporter.limit_queries.load(Ordering::Acquire);
+            budget.queue_limit_exceeded(LimitReport::WasmCodeMemory { committed: 7 });
+            assert_eq!(reporter.limit_queries.load(Ordering::Acquire), queries);
+            budget.deliver_limits_exceeded();
+            assert_eq!(
+                *reporter.last.lock().unwrap(),
+                Some(NapiLimitExceeded::WasmCodeMemory {
+                    committed: 7,
+                    limit: 100
+                })
+            );
+        }
+
+        /// A delivery that sees a report pending, however early, delivers it.
+        #[test]
+        fn a_visible_limit_report_is_delivered() {
+            let reporter = CountingReporter::new();
+            let budget = ResourceBudget::with_accountant(reporter.clone());
+            for round in 1..=2000 {
+                let publisher = std::thread::spawn({
+                    let budget = Arc::clone(&budget);
+                    move || {
+                        budget.queue_limit_exceeded(LimitReport::WasmCodeMemory { committed: 2 })
+                    }
+                });
+                while budget.limit_reports.undelivered.load(Ordering::Acquire) == 0 {
+                    std::hint::spin_loop();
+                }
+                budget.deliver_limits_exceeded();
+                assert_eq!(reporter.reports.load(Ordering::Acquire), round);
+                publisher.join().unwrap();
+            }
+        }
+
+        /// Blocks in its first report until released, then uses the budget and
+        /// queues another limit, as a second stopped context would.
+        struct BlockingReporter {
+            inner: Arc<TestAccountant>,
+            budget: std::sync::Mutex<std::sync::Weak<ResourceBudget>>,
+            entered: std::sync::Mutex<std::sync::mpsc::Sender<()>>,
+            release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+            reports: std::sync::Mutex<Vec<(NapiLimitExceeded, std::thread::ThreadId)>>,
+        }
+
+        impl NapiMemoryAccountant for BlockingReporter {
+            fn memory_limit(&self) -> u64 {
+                self.inner.memory_limit()
+            }
+            fn memory_charged(&self) -> u64 {
+                self.inner.memory_charged()
+            }
+            fn try_charge(&self, bytes: u64) -> bool {
+                self.inner.try_charge(bytes)
+            }
+            fn uncharge(&self, bytes: u64) {
+                self.inner.uncharge(bytes);
+            }
+            fn limit_exceeded(&self, limit: NapiLimitExceeded) {
+                let first = {
+                    let mut reports = self.reports.lock().unwrap();
+                    reports.push((limit, std::thread::current().id()));
+                    reports.len() == 1
+                };
+                if first {
+                    self.entered.lock().unwrap().send(()).unwrap();
+                    self.release.lock().unwrap().recv().unwrap();
+                    let budget = self.budget.lock().unwrap().upgrade().unwrap();
+                    budget.snapshot();
+                    budget.queue_limit_exceeded(LimitReport::WasmCodeMemory { committed: 3 });
+                }
+            }
+        }
+
+        #[test]
+        fn limit_reports_are_delivered_once_and_awaited_while_in_flight() {
+            let (entered_tx, entered) = std::sync::mpsc::channel();
+            let (release, release_rx) = std::sync::mpsc::channel();
+            let reporter = Arc::new(BlockingReporter {
+                inner: TestAccountant::new(100),
+                budget: std::sync::Mutex::new(std::sync::Weak::new()),
+                entered: std::sync::Mutex::new(entered_tx),
+                release: std::sync::Mutex::new(release_rx),
+                reports: std::sync::Mutex::new(Vec::new()),
+            });
+            let budget = ResourceBudget::with_accountant(reporter.clone());
+            *reporter.budget.lock().unwrap() = Arc::downgrade(&budget);
+            budget.queue_limit_exceeded(LimitReport::Exceeded(NapiLimitExceeded::WasmCodeBudget {
+                committed: 2,
+                budget: 1,
+            }));
+
+            // The stop helper wins the delivery and is held in the accountant.
+            let helper = std::thread::spawn({
+                let budget = Arc::clone(&budget);
+                move || budget.deliver_limits_exceeded()
+            });
+            entered.recv().unwrap();
+            // A guest import returning now must not get ahead of that report.
+            let returned = Arc::new(AtomicBool::new(false));
+            let import = std::thread::spawn({
+                let (budget, returned) = (Arc::clone(&budget), Arc::clone(&returned));
+                move || {
+                    budget.deliver_limits_exceeded();
+                    returned.store(true, Ordering::Release);
+                }
+            });
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(!returned.load(Ordering::Acquire));
+
+            release.send(()).unwrap();
+            let helper_id = helper.thread().id();
+            helper.join().unwrap();
+            import.join().unwrap();
+            // The helper's one delivery also drained what its callback queued.
+            let delivered = reporter.reports.lock().unwrap().clone();
+            assert!(
+                matches!(
+                    delivered.as_slice(),
+                    [
+                        (NapiLimitExceeded::WasmCodeBudget { .. }, first),
+                        (NapiLimitExceeded::WasmCodeMemory { committed: 3, limit: 100 }, second),
+                    ] if *first == helper_id && *second == helper_id
+                ),
+                "{delivered:?}"
+            );
+            budget.deliver_limits_exceeded();
+            assert_eq!(reporter.reports.lock().unwrap().len(), 2);
+            assert_eq!(budget.limit_reports.undelivered.load(Ordering::Acquire), 0);
+        }
     }
 }

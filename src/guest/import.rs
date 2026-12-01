@@ -16,6 +16,10 @@
 //! its guest is not that: which bridge env the call is for, and the guest
 //! memory its arguments and results are in. The handler reaches those
 //! through [`Cx`] with no slice at all (see [`GuestShared`]).
+//!
+//! Before a handler's result reaches the guest, provider limit breaches its
+//! JavaScript ran into are reported to the embedder
+//! ([`crate::ResourceBudget::deliver_limits_exceeded`]).
 
 use std::sync::Arc;
 
@@ -105,12 +109,19 @@ macro_rules! impl_handler {
                 env: &FunctionEnv<NapiEnv>,
             ) -> Function {
                 let shared = Arc::clone(&env.as_ref(store).shared);
+                let budget = Arc::clone(&env.as_ref(store).budget);
                 Function::new_typed_async(
                     store,
                     env,
                     move |async_env: &mut AsyncEnv<NapiEnv>, $( $x: $x ),*| -> Deferred<R> {
                         let mut cx = Cx { async_env, shared: &shared };
-                        Deferred::ready(self(&mut cx, $( $x ),*))
+                        let result = self(&mut cx, $( $x ),*);
+                        // A provider limit may have stopped the JavaScript
+                        // this ran; the embedder learns why before the guest
+                        // sees the failure. The bridge call has returned, so
+                        // no V8 allocator or N-API lock is held here.
+                        budget.deliver_limits_exceeded();
+                        Deferred::ready(result)
                     },
                 )
             }

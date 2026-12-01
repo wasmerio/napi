@@ -3,7 +3,8 @@
 //! Metered V8 WebAssembly for WASIX guests in a managed context: the guest
 //! sees WebAssembly in its root and `vm` contexts, refused memory growth
 //! stays a recoverable JS error, and a context past its code budget is
-//! stopped through the provider's stop path and reported to the embedder.
+//! stopped through the provider's stop path and reported to the embedder
+//! before the guest sees its script fail.
 //!
 //! These need the guest `.wasm` files, which `tests/build-test-wasix.sh`
 //! builds with `wasixcc`.
@@ -93,6 +94,11 @@ impl NapiMemoryAccountant for Accountant {
         self.charged.fetch_sub(bytes, Ordering::SeqCst);
     }
     fn limit_exceeded(&self, limit: NapiLimitExceeded) {
+        // Hold back the provider's stop helper: the report then only arrives
+        // in time if the guest's failing N-API call delivers or awaits it.
+        if thread::current().name() == Some("napi-wasm-stop") {
+            thread::sleep(Duration::from_secs(1));
+        }
         self.exceeded.lock().unwrap().push(limit);
     }
 }
@@ -139,16 +145,14 @@ fn metered_policy_exposes_webassembly_to_guests() {
     assert!(stdout.contains("JS_WASM_ENABLED_OK"), "{stdout}\n{stderr}");
 }
 
-#[test]
-fn metered_guest_is_denied_softly_and_stopped_past_its_code_budget() {
+/// Runs the metered guest, whose code bomb must be stopped, and returns the
+/// limits reported by the time the guest has exited.
+fn run_code_bomb(accountant: &Arc<Accountant>, limits: WasmLimits) -> Vec<NapiLimitExceeded> {
     let wasm = build_wasix_test("test_js_wasm_metered");
-    // The code budget stops the code bomb long before it fills the room.
-    let accountant = Accountant::new(768 * MIB, 256 * MIB, 64 * MIB);
-    let mut limits = WasmLimits::default();
-    limits.code_budget_bytes = 512 * 1024;
-    let hooks = metered_hooks(Arc::clone(&accountant), limits);
+    let hooks = metered_hooks(Arc::clone(accountant), limits);
     let budget = hooks.budget();
     let (exit_code, stdout, stderr) = run_guest(hooks.context(), &wasm).unwrap();
+    let exceeded = accountant.exceeded.lock().unwrap().clone();
     assert_eq!(exit_code, 0, "{stdout}\n{stderr}");
     assert!(
         stdout.contains("WASM_SOFT_DENIALS_OK"),
@@ -160,17 +164,6 @@ fn metered_guest_is_denied_softly_and_stopped_past_its_code_budget() {
     );
     // The guest's script caught the refused growth and went on.
     assert!(accountant.soft_denials.load(Ordering::SeqCst) > 0);
-    wait_for("the code budget report", || {
-        !accountant.exceeded.lock().unwrap().is_empty()
-    });
-    let exceeded = accountant.exceeded.lock().unwrap().clone();
-    assert!(
-        matches!(
-            exceeded.as_slice(),
-            [NapiLimitExceeded::WasmCodeBudget { budget: 524288, committed }] if *committed > 524288
-        ),
-        "{exceeded:?}"
-    );
     // The guest's environments are gone; so is every wasm charge.
     wait_for("isolate teardown", || budget.snapshot().live_isolates == 0);
     let usage = budget.snapshot();
@@ -178,5 +171,37 @@ fn metered_guest_is_denied_softly_and_stopped_past_its_code_budget() {
         (usage.v8_wasm_memory, usage.v8_wasm_code),
         (0, 0),
         "{usage:?}"
+    );
+    exceeded
+}
+
+#[test]
+fn metered_guest_is_denied_softly_and_stopped_past_its_code_budget() {
+    // The code budget stops the code bomb long before it fills the room.
+    let accountant = Accountant::new(768 * MIB, 256 * MIB, 64 * MIB);
+    let mut limits = WasmLimits::default();
+    limits.code_budget_bytes = 512 * 1024;
+    let exceeded = run_code_bomb(&accountant, limits);
+    assert!(
+        matches!(
+            exceeded.as_slice(),
+            [NapiLimitExceeded::WasmCodeBudget { budget: 524288, committed }] if *committed > 524288
+        ),
+        "{exceeded:?}"
+    );
+}
+
+#[test]
+fn metered_guest_is_stopped_when_its_code_does_not_fit_in_memory() {
+    // Room for less than the code bomb's code once the memory bomb was
+    // refused.
+    let accountant = Accountant::new(768 * MIB, 256 * MIB, 512 * 1024);
+    let exceeded = run_code_bomb(&accountant, WasmLimits::default());
+    assert!(
+        matches!(
+            exceeded.as_slice(),
+            [NapiLimitExceeded::WasmCodeMemory { limit, .. }] if *limit == 768 * MIB
+        ),
+        "{exceeded:?}"
     );
 }

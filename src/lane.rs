@@ -12,7 +12,7 @@ use anyhow::{Result, bail};
 
 use crate::{
     NapiRuntimeControl, WasmLimits,
-    budget::{NapiLimitExceeded, Pool, ResourceBudget},
+    budget::{LimitReport, NapiLimitExceeded, Pool, ResourceBudget},
 };
 
 /// Called before each V8 background task runs on a lane. Dropping the
@@ -296,7 +296,7 @@ unsafe extern "C" fn uncharge_wasm_memory(context: *mut c_void, bytes: u64) {
 // Asked softly: this runs inside V8's code allocator with its locks held, so
 // the embedder must not stop the application here. A refusal stops the
 // context through `on_wasm_code_limit`, which reports it to the embedder
-// (`NapiLimitExceeded::WasmCodeMemory`) from a helper thread.
+// (`NapiLimitExceeded::WasmCodeMemory`) off V8's locks.
 unsafe extern "C" fn charge_wasm_code(context: *mut c_void, bytes: u64) -> bool {
     let budget = &lane_accountant(context).budget;
     guarded(false, || {
@@ -313,9 +313,12 @@ unsafe extern "C" fn uncharge_wasm_code(context: *mut c_void, bytes: u64) {
 /// exceeded the code budget, or took the process past its hard code limit.
 /// Runs inside V8's code allocator with its locks held, possibly on the lane
 /// thread while another thread holds bridge locks and waits for the lane's
-/// current task, so it only sets the sticky stop flag here; the isolates are
-/// terminated and the embedder is told from a helper thread, so embedder
-/// locks are never taken under V8's.
+/// current task, so it only sets the sticky stop flag and queues the report
+/// here. A helper thread reports it and terminates the isolates, so embedder
+/// locks are never taken under V8's; the guest's next import return, or its
+/// teardown if it exits first, reports it too if the helper has not yet, so
+/// the embedder knows why the guest's JavaScript failed before the guest
+/// does.
 unsafe extern "C" fn on_wasm_code_limit(
     context: *mut c_void,
     reason: u32,
@@ -327,31 +330,38 @@ unsafe extern "C" fn on_wasm_code_limit(
         let Some(control) = accountant.control.clone() else {
             return;
         };
-        control.mark_stopped();
         let budget = Arc::clone(&accountant.budget);
-        let notify = move || match reason {
+        // The memory limit is the embedder's to answer, so it is looked up
+        // at delivery, not under V8's locks.
+        let exceeded = match reason {
             WASM_CODE_LIMIT_BUDGET => {
-                budget.notify_limit_exceeded(NapiLimitExceeded::WasmCodeBudget {
+                Some(LimitReport::Exceeded(NapiLimitExceeded::WasmCodeBudget {
                     committed,
                     budget: limit,
-                })
+                }))
             }
-            WASM_CODE_LIMIT_PROCESS => budget
-                .notify_limit_exceeded(NapiLimitExceeded::WasmProcessCode { committed, limit }),
-            WASM_CODE_LIMIT_MEMORY => {
-                let limit = budget.memory_limit();
-                budget.notify_limit_exceeded(NapiLimitExceeded::WasmCodeMemory { committed, limit })
+            WASM_CODE_LIMIT_PROCESS => {
+                Some(LimitReport::Exceeded(NapiLimitExceeded::WasmProcessCode {
+                    committed,
+                    limit,
+                }))
             }
-            _ => {}
+            WASM_CODE_LIMIT_MEMORY => Some(LimitReport::WasmCodeMemory { committed }),
+            _ => None,
         };
+        // Queued before the stop is visible, so an import refused for the
+        // stop finds the report to deliver.
+        if let Some(exceeded) = exceeded {
+            budget.queue_limit_exceeded(exceeded);
+        }
+        control.mark_stopped();
         let stop = move || {
+            budget.deliver_limits_exceeded();
             control.terminate_all();
-            notify();
         };
         // If no thread can be started, the stop flag still keeps imports
-        // and new isolates out, and the isolate that committed the code was
-        // already terminated; reporting inline could take embedder locks
-        // under V8's, so it is skipped.
+        // and new isolates out, the isolate that committed the code was
+        // already terminated, and the next import return reports the limit.
         let _ = std::thread::Builder::new()
             .name("napi-wasm-stop".into())
             .spawn(stop);
