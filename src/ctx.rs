@@ -749,34 +749,25 @@ impl NapiSession {
 
         #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
         {
-            // Stand up the host-side guest-memory allocator now that the memory is
-            // final. All bridge allocations of guest memory go through it, AND it
-            // is the only backing store for V8 ArrayBuffers/Buffers/TypedArrays
-            // (see TrackingArrayBufferAllocator in unofficial_napi.cc) — the
-            // guest's own malloc is never called from the host, and host-heap
-            // allocation is never used for guest-visible V8 memory. A module that
-            // requests N-API imports without usable linear memory, or whose
-            // memory can't support a GuestHeap, cannot run under this bridge: we
+            // All bridge allocations of guest memory go through the guest heap,
+            // AND it is the only backing store for V8 ArrayBuffers/Buffers/
+            // TypedArrays (see TrackingArrayBufferAllocator in
+            // unofficial_napi.cc) — the guest's own malloc is never called from
+            // the host, and host-heap allocation is never used for
+            // guest-visible V8 memory. A module that requests N-API imports
+            // without usable linear memory cannot run under this bridge: we
             // fail instantiation here rather than let allocation silently fall
             // back to unbudgeted, non-guest-shared host memory later.
-            let memory = func_env
+            //
+            // The heap itself is built by the guest's first env creation, not
+            // here: building it claims guest memory up front, which a guest
+            // that imports N-API without calling it must not pay for.
+            func_env
                 .as_ref(&*store)
                 .memory
-                .clone()
+                .as_ref()
                 .context("N-API imports require the guest to have linear memory")?;
-            let budget = Arc::clone(&func_env.as_ref(&*store).budget);
-            let heap = crate::guest_heap::GuestHeap::get_or_create(
-                &mut *store,
-                &memory,
-                budget,
-                memory_limit,
-            )
-            .context(
-                "failed to initialize the guest-heap allocator over the guest's linear memory",
-            )?;
-            let state = func_env.as_mut(&mut *store);
-            state.shared.set_heap(&heap);
-            state.guest_heap = Some(heap);
+            func_env.as_mut(&mut *store).guest_heap_limit = memory_limit;
         }
 
         // The browser backend cannot expose a native pointer into Wasmer's JS
