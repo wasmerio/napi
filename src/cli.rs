@@ -28,8 +28,6 @@ pub struct LoadedWasm {
     pub store: Store,
     pub module: Module,
     pub module_hash: ModuleHash,
-    /// The bytes `module` was compiled from, which a dynamically linked program starts with.
-    pub image: wasixv2::Image,
 }
 
 #[derive(Clone, Copy)]
@@ -132,18 +130,14 @@ impl Loader for CliLoader {
         &'a self,
         _: &'a Engine,
         image: &'a Image,
-    ) -> LocalFuture<'a, std::result::Result<wasixv2::Loaded, LoadError>> {
+    ) -> LocalFuture<'a, std::result::Result<(Engine, Module), LoadError>> {
         Box::pin(async move {
             // The engine of the main module: its budgeted memories and its
             // compiler features.
             let store = Store::new(self.engine.clone());
             let module = load_or_compile_module(&store, image.bytes(), self.compiler)
                 .map_err(LoadError::other)?;
-            Ok(wasixv2::Loaded::new(
-                self.engine.clone(),
-                module,
-                image.clone(),
-            ))
+            Ok((self.engine.clone(), module))
         })
     }
 }
@@ -229,14 +223,11 @@ fn load_wasix_module_with_compiler(
     let module = load_or_compile_module(&store, &wasm_bytes, compiler)?;
 
     let module_hash = ModuleHash::sha256(&wasm_bytes);
-    let binary = wasmer::wat2wasm(&wasm_bytes).context("failed to parse wasm module")?;
-    let image = wasixv2::Image::copied(binary.into_owned());
 
     Ok(LoadedWasm {
         store,
         module,
         module_hash,
-        image,
     })
 }
 
@@ -499,7 +490,7 @@ async fn run_in_machine(
     let compiler = CliCompiler::from_env()?;
     let loaded = load_wasix_module_with_compiler(wasm_path, ctx.budget(), compiler)?;
     let engine = loaded.store.engine().clone();
-    let (module, image) = (loaded.module, loaded.image);
+    let module = loaded.module;
 
     let host: Arc<dyn Host> = Arc::new(TokioHost::default());
     let builder = MachineBuilder::new(host)
@@ -551,10 +542,7 @@ async fn run_in_machine(
         .context("cannot put the terminal in raw mode")?;
 
     let exit_code = machine
-        .run_module(
-            &wasixv2::Loaded::new(engine.clone(), module.clone(), image),
-            config,
-        )
+        .run_module(&engine, &module, config)
         .await
         .context("failed to run WASIX module through the machine");
     machine.shutdown().await;
