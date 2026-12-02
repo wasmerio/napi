@@ -24,17 +24,15 @@ js = [
 # task that runs the guest, where tokio's cooperative budget would stop every
 # tokio future after some hundred operations (see `guest/drive.rs`).
 extension = ["dep:wasmer-extension", "dep:tokio", "tokio/rt"]
+# The standalone runner (`napi_wasmer`, and what the integration tests run
+# guests with): a `wasmer-sdk` sandbox that is given `NapiExtension`.
 cli = [
   "extension",
-  "dep:wasmer-cache",
+  "dep:wasmer-sdk",
   "dep:wasmer-c-api-imports-wasixv2",
-  "tokio/rt-multi-thread",
+  "tokio/io-util",
+  "tokio/macros",
   "tokio/signal",
-  "tokio/sync",
-  "dep:wasixv2",
-  "wasixv2/terminal",
-  "dep:wasixv2-dylink",
-  "dep:wasmer-types",
 ]
 
 # Compile the standalone CLI with LLVM instead of its default Cranelift backend.
@@ -42,23 +40,23 @@ cli-llvm = ["cli", "wasmer/llvm"]
 
 [dependencies]
 anyhow = "1"
-# The engine is wasmer-runtime and WASIX is wasmer-next's WASIX v2, as in the
-# wasmer-next workspace that Cargo.toml builds in. wasmer-next is pinned to one
-# revision. Its crates name the engine by this same branch, and a build has
-# one engine only if this manifest names it the same way, so the revision of
-# the engine is the one Cargo.standalone.lock records.
+# The engine is wasmer-runtime, and the SDK that the standalone runner runs
+# guests on is wasmer-next's, as in the wasmer-next workspace that Cargo.toml
+# builds in. wasmer-next is pinned to one revision. Its crates name the engine
+# by this same branch, and a build has one engine only if this manifest names
+# it the same way, so the revision of the engine is the one
+# Cargo.standalone.lock records.
 wasmer = { git = "https://github.com/wasmerio/wasmer-runtime", branch = "main", default-features = false }
 
-# This dependencies are ONLY needed for testing napi in Wasm locally
-wasmer-cache = { git = "https://github.com/wasmerio/wasmer-next", rev = "c2845adb332ef35152189d165dd7ecae2ea4de08", optional = true }
+# These dependencies are ONLY needed for the standalone runner, which runs
+# guests on WASIX through the SDK.
+wasmer-sdk = { git = "https://github.com/wasmerio/wasmer-next", rev = "c2845adb332ef35152189d165dd7ecae2ea4de08", optional = true, default-features = false, features = [
+  "sys",
+  "wasix",
+] }
 wasmer-c-api-imports-wasixv2 = { git = "https://github.com/wasmerio/wasmer-next", rev = "c2845adb332ef35152189d165dd7ecae2ea4de08", optional = true, default-features = false, features = [
   "sys",
 ] }
-wasmer-types = { git = "https://github.com/wasmerio/wasmer-runtime", branch = "main", optional = true }
-wasixv2 = { git = "https://github.com/wasmerio/wasmer-next", rev = "c2845adb332ef35152189d165dd7ecae2ea4de08", optional = true }
-wasixv2-dylink = { git = "https://github.com/wasmerio/wasmer-next", rev = "c2845adb332ef35152189d165dd7ecae2ea4de08", default-features = false, features = [
-  "sys",
-], optional = true }
 wasmer-extension = { git = "https://github.com/wasmerio/wasmer-next", rev = "c2845adb332ef35152189d165dd7ecae2ea4de08", optional = true }
 tokio = { version = "1", optional = true }
 enum-iterator = "2.3.0"

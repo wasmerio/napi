@@ -3,9 +3,23 @@
 use std::sync::Arc;
 
 use wasmer::{Imports, Instance, Memory, Module, RuntimeError, StoreMut};
-use wasmer_extension::{InstanceAttachment, InstanceContext, InstanceExtension};
+use wasmer_extension::{CommandScope, InstanceAttachment, InstanceContext, InstanceExtension};
 
 use crate::{NapiCtx, NapiInstantiationState, NapiRuntimeHooks};
+
+/// The stack a thread that runs a guest needs.
+///
+/// A runtime polls a guest from deep inside its own futures, and V8 runs on
+/// that same stack below them, with up to a megabyte of JavaScript frames. A
+/// thread of Rust's default 2 MiB overflows before the guest's first import
+/// in a debug build of the WASIX v2 machine. The pages are only committed as
+/// they are used.
+pub const GUEST_STACK_BYTES: usize = 64 * 1024 * 1024;
+
+/// Names the engines whose tunables charge a budget, in the key of a compiled
+/// module: the tunables decide how a module reaches its memory.
+#[cfg(not(target_arch = "wasm32"))]
+const BUDGETED_ENGINES: &str = "napi-budgeted-tunables";
 
 /// Gives guests their N-API imports.
 ///
@@ -18,6 +32,11 @@ use crate::{NapiCtx, NapiInstantiationState, NapiRuntimeHooks};
 /// Every instance of one extension draws on the extension's [`NapiCtx`]: its budget, its
 /// environment ids and its runtime control. Use one extension per application.
 ///
+/// A runtime that makes its extensions for each command, as a `wasmer-sdk`
+/// sandbox does (`SandboxBuilder::extension_per_command`), gets what follows
+/// from [`NapiExtension::for_command`]. An embedder that registers
+/// [`NapiExtension::new`] provides it itself.
+///
 /// # What the embedder provides
 ///
 /// **Stack.** V8 runs on the stack of the thread that polls the guest, below
@@ -26,7 +45,15 @@ use crate::{NapiCtx, NapiInstantiationState, NapiRuntimeHooks};
 /// then throws a `RangeError`. A thread that runs a guest therefore needs the
 /// executor's depth plus about 1.2 MiB. A debug build of the machine alone
 /// goes several megabytes deep: give guest threads a large stack there
-/// (`MachineBuilder::task_executor`), as `cli` does.
+/// ([`GUEST_STACK_BYTES`], with `MachineBuilder::task_executor`).
+///
+/// **Engines that charge the budget.** Guest memory counts against the
+/// context's budget only when the engine that instantiates the guest has the
+/// budget's tunables ([`crate::budgeted_tunables`]).
+///
+/// **A kill that stops JavaScript.** A signal reaches a guest at its next
+/// system call, which JavaScript that loops never makes. What ends the
+/// application by force also calls [`crate::NapiRuntimeControl::terminate_all`].
 ///
 /// **A runtime whose other threads finish the guest's waits.** JavaScript
 /// calls guest functions from inside V8's frames, which cannot be suspended,
@@ -58,6 +85,38 @@ impl NapiExtension {
         Self {
             hooks: context.runtime_hooks(),
         }
+    }
+
+    /// The extension of one command, whose instances belong to `context`. It
+    /// asks the command's runtime, through `scope`, for what N-API needs
+    /// beyond one instance:
+    ///
+    /// - engines of the command's own, which charge guest memory to the
+    ///   context's budget;
+    /// - a call when the command is killed, which stops the context's
+    ///   JavaScript for good;
+    /// - guest threads with [`GUEST_STACK_BYTES`] of stack.
+    ///
+    /// Make the context per command, or keep one to read its budget and stop
+    /// it from outside: every command it is given to draws on it.
+    pub fn for_command(context: NapiCtx, scope: &mut CommandScope) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let budget = context.budget();
+            scope.configure_engines(BUDGETED_ENGINES, move |engine| {
+                if !engine.is_sys() {
+                    return Err("N-API memory budgets require a native sys compiler backend".into());
+                }
+                engine
+                    .as_sys_mut()
+                    .set_tunables(crate::budgeted_tunables(budget.clone()));
+                Ok(())
+            });
+        }
+        let control = context.runtime_control();
+        scope.on_kill(move || control.terminate_all());
+        scope.guest_stack_size(GUEST_STACK_BYTES);
+        Self::new(context)
     }
 
     /// An extension over hooks that already exist, such as the managed ones
@@ -175,6 +234,41 @@ fn runtime_error(error: anyhow::Error) -> RuntimeError {
 mod tests {
     use super::*;
     use wasmer::{AsStoreMut, Extern, MemoryType, Pages, Store};
+
+    #[test]
+    fn asks_the_commands_runtime_for_engines_a_kill_and_stack() {
+        use wasmer::sys::{Cranelift, EngineBuilder};
+
+        let context = NapiCtx::default();
+        let mut scope = CommandScope::new();
+        let _extension = NapiExtension::for_command(context.clone(), &mut scope);
+        let requests = scope.into_requests();
+        assert_eq!(requests.guest_stack_size, Some(GUEST_STACK_BYTES));
+
+        // The command's engines create guest memory through the budget.
+        let [change] = &requests.engines[..] else {
+            panic!("one change to the command's engines");
+        };
+        assert_eq!(change.fingerprint(), BUDGETED_ENGINES);
+        let mut engine: wasmer::Engine = EngineBuilder::new(Cranelift::default()).engine().into();
+        change.apply(&mut engine).expect("a native engine");
+        let mut store = Store::new(engine);
+        let pages = MemoryType::new(Pages(3), Some(Pages(3)), false);
+        let memory = wasmer::Memory::new(&mut store, pages).expect("budgeted memory");
+        assert_eq!(
+            context.budget().snapshot().wasm_linear,
+            3 * wasmer::WASM_PAGE_SIZE as u64
+        );
+        drop((memory, store));
+
+        // A kill stops the context for good.
+        let [kill] = &requests.kills[..] else {
+            panic!("one call on kill");
+        };
+        assert!(!context.host_stopped());
+        kill();
+        assert!(context.host_stopped());
+    }
 
     #[test]
     fn declares_exactly_the_imports_it_provides() {
