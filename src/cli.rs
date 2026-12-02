@@ -103,24 +103,13 @@ fn load_or_compile_module(
 /// Compiles `wasm_bytes` as the machine runs it, or loads that from the cache
 /// in `cache_dir`.
 ///
-/// The machine does not run a module as it was built: it adds the preemption
-/// points that let a busy guest see signals and its group's exit, replaces
-/// atomic waits and `memory.grow` with its own, and defers the start function
-/// until the instance is bound. A dynamically linked main module is rewritten
-/// before that. What is compiled, and cached, is the result, which is what
-/// `wasixv2::load` compiles too.
+/// The machine runs a module as it was built, except a dynamically linked main
+/// module, which is rewritten for its loader. What is compiled, and cached, is
+/// the result, which is what `wasixv2::load` compiles too.
 fn load_or_compile_module_in(store: &Store, wasm_bytes: &[u8], cache_dir: &Path) -> Result<Module> {
     let binary = wasmer::wat2wasm(wasm_bytes).context("failed to parse wasm module")?;
-    let prepared =
+    let compiler_input =
         wasixv2_dylink::prepare_image(&binary).context("failed to prepare wasm module")?;
-    let (compiler_input, not_preemptible) = if prepared == binary.as_ref() {
-        wasixv2::prepare_for_compile(&prepared).context("failed to prepare wasm module")?
-    } else {
-        (
-            wasixv2::instrument(&prepared).context("failed to prepare wasm module")?,
-            None,
-        )
-    };
     // The key names what the compiler was given, so a module prepared by
     // another version of the machine is compiled again.
     let key = CacheHash::generate(&compiler_input);
@@ -136,9 +125,6 @@ fn load_or_compile_module_in(store: &Store, wasm_bytes: &[u8], cache_dir: &Path)
             module
         }
     };
-    if let Some(error) = not_preemptible {
-        wasixv2::warn_not_preemptible(&error);
-    }
     Ok(module)
 }
 
