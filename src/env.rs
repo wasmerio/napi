@@ -226,13 +226,19 @@ pub(crate) struct NapiEnv {
     #[cfg(all(target_arch = "wasm32", feature = "js"))]
     callback_depth: u32,
     pub(crate) memory: Option<Memory>,
-    /// Host-side allocator over the guest's linear memory. `None` only before
-    /// `NapiSession::configure_instance` runs; that call fails instantiation
-    /// outright if a `GuestHeap` can't be built, so any env reachable from
-    /// guest code is guaranteed to have one — it is the only allocation path
-    /// for guest-visible V8 memory, never a best-effort fallback.
+    /// Host-side allocator over the guest's linear memory. `None` until the
+    /// guest creates its first env: building the heap claims guest memory
+    /// (see `GuestHeap::new`), which a guest that only imports N-API must not
+    /// pay for. Env creation fails if a `GuestHeap` can't be built, so any env
+    /// reachable from guest code is guaranteed to have one — it is the only
+    /// allocation path for guest-visible V8 memory, never a best-effort
+    /// fallback.
     #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
     pub(crate) guest_heap: Option<Arc<crate::guest_heap::GuestHeap>>,
+    /// How far, in bytes, [`Self::guest_heap`] may grow the memory once it is
+    /// built; set by `NapiSession::configure_instance_within`.
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    pub(crate) guest_heap_limit: Option<u64>,
     #[cfg(all(target_arch = "wasm32", feature = "js"))]
     pub(crate) malloc_fn: Option<TypedFunction<i32, i32>>,
     pub(crate) table: Option<Table>,
@@ -331,6 +337,8 @@ impl NapiEnv {
             memory: None,
             #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
             guest_heap: None,
+            #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+            guest_heap_limit: None,
             #[cfg(all(target_arch = "wasm32", feature = "js"))]
             malloc_fn: None,
             table: None,
@@ -579,6 +587,37 @@ impl NapiEnv {
         // SAFETY: the box lives until `finish_unregister_napi_env` removes
         // the handle, which happens only while no JavaScript runs on the env.
         Some(unsafe { &*(tracker as *const EnvHeapCharge) })
+    }
+
+    /// The guest heap, built over the guest's memory if the store has none
+    /// yet. Env creation calls this, so that an instance that never creates
+    /// an env claims none of its memory: building a heap funds the arena that
+    /// allocations arriving without a store draw on (see `GuestHeap::new`).
+    /// Envs on one shared memory get its one heap, whichever store builds it
+    /// first. `None` if the memory cannot carry a heap.
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    pub(crate) fn guest_heap_for_env(
+        env: &mut wasmer::FunctionEnvMut<'_, Self>,
+    ) -> Option<Arc<crate::guest_heap::GuestHeap>> {
+        use wasmer::AsStoreMut;
+
+        if let Some(heap) = &env.data().guest_heap {
+            return Some(Arc::clone(heap));
+        }
+        let state = env.data();
+        let memory = state.memory.clone()?;
+        let budget = Arc::clone(&state.budget);
+        let limit = state.guest_heap_limit;
+        let heap = crate::guest_heap::GuestHeap::get_or_create(
+            &mut env.as_store_mut(),
+            &memory,
+            budget,
+            limit,
+        )?;
+        let state = env.data_mut();
+        state.shared.set_heap(&heap);
+        state.guest_heap = Some(Arc::clone(&heap));
+        Some(heap)
     }
 
     /// Release a reservation whose env creation failed after [`reserve_isolate`].
@@ -1050,5 +1089,60 @@ mod tests {
         env.refresh_single_env();
         assert_eq!(shared.single_env(8), None);
         assert_eq!(shared.single_env(0), None);
+    }
+
+    /// No env, no heap: building one claims guest memory. The first env of
+    /// a shared memory builds and funds its one heap; envs of other stores
+    /// on that memory get the same heap and claim nothing more.
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    #[test]
+    fn the_first_env_builds_the_one_heap_of_a_shared_memory() {
+        use wasmer::{FunctionEnv, MemoryType, Pages, Store};
+
+        const PAGE: u64 = wasmer::WASM_PAGE_SIZE as u64;
+        let budget = ResourceBudget::unlimited();
+        let env_on = |memory: Memory| {
+            let mut env = NapiEnv::new(
+                Arc::clone(&budget),
+                None,
+                Arc::new(std::sync::Mutex::new(EnvRegistry::default())),
+                Arc::new(AtomicBool::new(false)),
+            );
+            env.memory = Some(memory);
+            env
+        };
+        let mut store_a = Store::default();
+        let mut store_b = Store::new(store_a.engine().clone());
+        let memory_a = Memory::new(
+            &mut store_a,
+            MemoryType::new(Pages(2), Some(Pages(2048)), true),
+        )
+        .unwrap();
+        let memory_b = memory_a.share_in_store(&store_a, &mut store_b).unwrap();
+        let env_a = FunctionEnv::new(&mut store_a, env_on(memory_a.clone()));
+        let env_b = FunctionEnv::new(&mut store_b, env_on(memory_b));
+        let heap_for = |env: &FunctionEnv<NapiEnv>, store: &mut Store| {
+            NapiEnv::guest_heap_for_env(&mut env.clone().into_mut(store))
+        };
+        let size = |store: &Store| memory_a.view(store).data_size();
+        assert!(env_a.as_ref(&store_a).guest_heap.is_none());
+        assert!(env_b.as_ref(&store_b).guest_heap.is_none());
+        assert_eq!(size(&store_a), 2 * PAGE);
+        assert_eq!(budget.snapshot().wasm_linear, 0);
+
+        let heap = heap_for(&env_a, &mut store_a).expect("the first env builds the heap");
+        let funded = size(&store_a);
+        assert!(funded >= 2 * PAGE + 16 * 1024 * 1024, "funded to {funded}");
+        assert_eq!(budget.snapshot().wasm_linear, funded - 2 * PAGE);
+        // Store-free allocations have an arena to draw on.
+        let offset = heap.alloc(1024, false).expect("arena allocation");
+        assert!(heap.free_offset(offset));
+
+        let again = heap_for(&env_a, &mut store_a).unwrap();
+        assert!(Arc::ptr_eq(&again, &heap));
+        let other_store = heap_for(&env_b, &mut store_b).unwrap();
+        assert!(Arc::ptr_eq(&other_store, &heap));
+        assert_eq!(size(&store_a), funded);
+        assert_eq!(budget.snapshot().wasm_linear, funded - 2 * PAGE);
     }
 }
