@@ -595,6 +595,12 @@ impl NapiEnv {
     /// allocations arriving without a store draw on (see `GuestHeap::new`).
     /// Envs on one shared memory get its one heap, whichever store builds it
     /// first. `None` if the memory cannot carry a heap.
+    ///
+    /// Env creation calls this before [`Self::reserve_isolate`]: admission
+    /// plans the isolate's heap ceiling from what the budget has left, which
+    /// can be all of it, so the arena is funded first and the ceiling clamped
+    /// to the rest. A heap built for an isolate that is then refused stays,
+    /// for the store's next env.
     #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
     pub(crate) fn guest_heap_for_env(
         env: &mut wasmer::FunctionEnvMut<'_, Self>,

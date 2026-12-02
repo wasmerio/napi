@@ -230,6 +230,43 @@ fn the_first_env_claims_the_guest_heap() {
     assert_eq!(guest.release(), 0);
 }
 
+/// The first env funds the guest heap before it admits its isolate.
+/// Admission plans the isolate's heap ceiling, its fixed overhead and up to
+/// its default old space, from what the budget has left, and here that is
+/// all of it. Funded first, the heap's arena fits, and the isolate is still
+/// admitted with its old space clamped to the rest. Admitted first, the
+/// isolate would leave the arena too little.
+#[test]
+fn the_guest_heap_is_funded_before_the_isolate_is_admitted() {
+    use wasmer_napi::budget::{
+        DEFAULT_INITIAL_ISOLATE_HEAP, DEFAULT_PER_ISOLATE_OVERHEAD, DEFAULT_UNWIND_SLACK,
+    };
+
+    const MIB: u64 = 1024 * 1024;
+    let total = 96 * MIB;
+    let unclamped_ceiling =
+        DEFAULT_PER_ISOLATE_OVERHEAD + DEFAULT_UNWIND_SLACK + DEFAULT_INITIAL_ISOLATE_HEAP;
+    // An unclamped ceiling leaves less than the arena needs.
+    assert!(total - unclamped_ceiling < 16 * MIB);
+    let ctx = NapiCtx::builder().total_memory_bytes(total).build();
+    let mut guest = Guest::instantiate(&ctx);
+    guest.create();
+
+    let funded = u64::from(guest.end()) - 2 * 65536;
+    assert!(funded >= 16 * MIB, "funded {funded}");
+    let usage = ctx.budget().snapshot();
+    assert_eq!(usage.wasm_linear, funded);
+    assert_eq!(usage.live_isolates, 1);
+    assert!(
+        usage.v8_heap_reserved < unclamped_ceiling,
+        "the ceiling {} is clamped",
+        usage.v8_heap_reserved
+    );
+    assert!(usage.v8_heap_reserved <= total - funded);
+
+    assert_eq!(guest.release(), 0);
+}
+
 /// Ranges that end exactly at the end of memory are read and written whole,
 /// in a page the guest grew after the env was set up. A range one byte past
 /// the end is refused, and a refused write leaves the bytes before the end
