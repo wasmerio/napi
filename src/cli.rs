@@ -28,6 +28,8 @@ pub struct LoadedWasm {
     pub store: Store,
     pub module: Module,
     pub module_hash: ModuleHash,
+    /// The bytes `module` was compiled from, which a dynamically linked program starts with.
+    pub image: wasixv2::Image,
 }
 
 #[derive(Clone, Copy)]
@@ -100,27 +102,18 @@ fn load_or_compile_module(
     load_or_compile_module_in(store, wasm_bytes, &wasmer_cache_dir(compiler))
 }
 
-/// Compiles `wasm_bytes` as the machine runs it, or loads that from the cache
-/// in `cache_dir`.
-///
-/// The machine runs a module as it was built, except a dynamically linked main
-/// module, which is rewritten for its loader. What is compiled, and cached, is
-/// the result, which is what `wasixv2::load` compiles too.
+/// Compiles `wasm_bytes` as they are, as the machine runs every module, or loads that from
+/// the cache in `cache_dir`.
 fn load_or_compile_module_in(store: &Store, wasm_bytes: &[u8], cache_dir: &Path) -> Result<Module> {
     let binary = wasmer::wat2wasm(wasm_bytes).context("failed to parse wasm module")?;
-    let compiler_input =
-        wasixv2_dylink::prepare_image(&binary).context("failed to prepare wasm module")?;
-    // The key names what the compiler was given, so a module prepared by
-    // another version of the machine is compiled again.
-    let key = CacheHash::generate(&compiler_input);
+    let key = CacheHash::generate(&binary);
     let mut cache = FileSystemCache::new(cache_dir)
         .context("failed to create/access Wasmer cache directory")?;
 
     let module = match unsafe { cache.load(store, key) } {
         Ok(module) => module,
         Err(_) => {
-            let module =
-                Module::new(store, &compiler_input).context("failed to compile wasm module")?;
+            let module = Module::new(store, &binary).context("failed to compile wasm module")?;
             let _ = cache.store(key, &module);
             module
         }
@@ -146,12 +139,11 @@ impl Loader for CliLoader {
             let store = Store::new(self.engine.clone());
             let module = load_or_compile_module(&store, image.bytes(), self.compiler)
                 .map_err(LoadError::other)?;
-            let (engine, prepared) = (self.engine.clone(), false);
-            Ok(wasixv2::Loaded {
-                engine,
+            Ok(wasixv2::Loaded::new(
+                self.engine.clone(),
                 module,
-                prepared,
-            })
+                image.clone(),
+            ))
         })
     }
 }
@@ -237,11 +229,14 @@ fn load_wasix_module_with_compiler(
     let module = load_or_compile_module(&store, &wasm_bytes, compiler)?;
 
     let module_hash = ModuleHash::sha256(&wasm_bytes);
+    let binary = wasmer::wat2wasm(&wasm_bytes).context("failed to parse wasm module")?;
+    let image = wasixv2::Image::copied(binary.into_owned());
 
     Ok(LoadedWasm {
         store,
         module,
         module_hash,
+        image,
     })
 }
 
@@ -504,7 +499,7 @@ async fn run_in_machine(
     let compiler = CliCompiler::from_env()?;
     let loaded = load_wasix_module_with_compiler(wasm_path, ctx.budget(), compiler)?;
     let engine = loaded.store.engine().clone();
-    let module = loaded.module;
+    let (module, image) = (loaded.module, loaded.image);
 
     let host: Arc<dyn Host> = Arc::new(TokioHost::default());
     let builder = MachineBuilder::new(host)
@@ -557,7 +552,7 @@ async fn run_in_machine(
 
     let exit_code = machine
         .run_module(
-            &wasixv2::Loaded::unprepared(engine.clone(), module.clone()),
+            &wasixv2::Loaded::new(engine.clone(), module.clone(), image),
             config,
         )
         .await
