@@ -90,7 +90,15 @@ struct Guest {
 }
 
 impl Guest {
+    /// Instantiates the guest and creates its env.
     fn new(ctx: &NapiCtx) -> Self {
+        let mut guest = Self::instantiate(ctx);
+        guest.create();
+        guest
+    }
+
+    /// Instantiates the guest without calling any of its N-API imports.
+    fn instantiate(ctx: &NapiCtx) -> Self {
         let mut store = Store::default();
         let module = Module::new(&store, wat::parse_str(WAT).unwrap()).unwrap();
         let hooks = ctx.runtime_hooks();
@@ -108,14 +116,16 @@ impl Guest {
                 state,
             )
             .expect("configure instance");
-        let mut guest = Self {
+        Self {
             store,
             instance,
             memory,
-        };
-        let create: TypedFunction<(), ()> = guest.typed("create");
-        create.call(&mut guest.store).expect("create trapped");
-        guest
+        }
+    }
+
+    fn create(&mut self) {
+        let create: TypedFunction<(), ()> = self.typed("create");
+        create.call(&mut self.store).expect("create trapped");
     }
 
     fn typed<A: wasmer::WasmTypeList, R: wasmer::WasmTypeList>(
@@ -194,6 +204,30 @@ impl Guest {
         let release: TypedFunction<(), i32> = self.typed("release");
         release.call(&mut self.store).expect("release trapped")
     }
+}
+
+/// A guest that imports N-API but creates no env claims none of its
+/// memory. Its first env builds the guest heap, which claims an arena up
+/// front for allocations that arrive without a store.
+#[test]
+fn the_first_env_claims_the_guest_heap() {
+    let ctx = NapiCtx::default();
+    let mut guest = Guest::instantiate(&ctx);
+    // The module's two pages.
+    assert_eq!(guest.end(), 2 * 65536);
+    assert_eq!(ctx.budget().snapshot().wasm_linear, 0);
+
+    guest.create();
+    let funded = guest.end();
+    assert!(funded >= 2 * 65536 + 16 * 1024 * 1024, "funded to {funded}");
+    assert_eq!(
+        ctx.budget().snapshot().wasm_linear,
+        u64::from(funded - 2 * 65536)
+    );
+    assert_eq!(guest.number("new ArrayBuffer(4096).byteLength"), 4096);
+    assert_eq!(guest.end(), funded, "the arena served the backing store");
+
+    assert_eq!(guest.release(), 0);
 }
 
 /// Ranges that end exactly at the end of memory are read and written whole,
