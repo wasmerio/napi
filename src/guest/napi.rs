@@ -40,14 +40,15 @@ fn guest_napi_wasm_init_env(mut env: FunctionEnvMut<NapiEnv>) -> i32 {
     let Ok(_lane_scope) = env.data_mut().enter_background_lane() else {
         return 0;
     };
+    // Before the isolate is admitted; see `NapiEnv::guest_heap_for_env`.
+    let Some(heap) = NapiEnv::guest_heap_for_env(&mut env) else {
+        return 0;
+    };
     let Ok(reservation) = env.data().reserve_isolate(RequestedHeap::default()) else {
         return 0;
     };
 
-    let Some(guest_heap_ctx) = guest_heap_alloc_ctx(&mut env) else {
-        env.data().abort_isolate(&reservation);
-        return 0;
-    };
+    let guest_heap_ctx = guest_heap_alloc_ctx(&env, &heap);
     let webassembly_policy = env.data().webassembly.bridge_code();
     let resource_limits = env.data().resource_limits_flag();
     let mut snapi_env_state: SnapiEnv = std::ptr::null_mut();
@@ -92,13 +93,13 @@ fn guest_napi_wasm_init_env(mut env: FunctionEnvMut<NapiEnv>) -> i32 {
     env_id as i32
 }
 
-/// Boxed guest-heap context for env creation, building the guest heap if
-/// this is the store's first env (see [`NapiEnv::guest_heap_for_env`]).
-/// `None` if the memory cannot carry a heap: no env may be created then.
-/// The bridge takes ownership in all cases (success or failure).
-fn guest_heap_alloc_ctx(env: &mut FunctionEnvMut<NapiEnv>) -> Option<*const std::ffi::c_void> {
-    let heap = NapiEnv::guest_heap_for_env(env)?;
-    Some(heap.make_alloc_ctx(env.as_ref()) as *const std::ffi::c_void)
+/// Boxed allocator context over `heap` for env creation. The bridge takes
+/// ownership in all cases (success or failure).
+fn guest_heap_alloc_ctx(
+    env: &FunctionEnvMut<NapiEnv>,
+    heap: &std::sync::Arc<crate::guest_heap::GuestHeap>,
+) -> *const std::ffi::c_void {
+    heap.make_alloc_ctx(env.as_ref()) as *const std::ffi::c_void
 }
 
 /// Calls the bridge for the guest's env `guest_env`: hands `f` the bridge
@@ -301,6 +302,10 @@ fn guest_unofficial_napi_create_env(
     if env.data().is_managed() {
         let _ = unsafe { snapi_bridge_unofficial_configure_runtime(std::ptr::null(), 0) };
     }
+    // Before the isolate is admitted; see `NapiEnv::guest_heap_for_env`.
+    let Some(heap) = NapiEnv::guest_heap_for_env(&mut env) else {
+        return 9; // napi_generic_failure: the memory cannot carry a guest heap
+    };
     let requested = RequestedHeap {
         max_young: max_young_generation_size_in_bytes,
         max_old: max_old_generation_size_in_bytes,
@@ -311,10 +316,7 @@ fn guest_unofficial_napi_create_env(
         Err(_) => return 1,
     };
 
-    let Some(guest_heap_ctx) = guest_heap_alloc_ctx(&mut env) else {
-        env.data().abort_isolate(&reservation);
-        return 9; // napi_generic_failure: the memory cannot carry a guest heap
-    };
+    let guest_heap_ctx = guest_heap_alloc_ctx(&env, &heap);
     let webassembly_policy = env.data().webassembly.bridge_code();
     let resource_limits = env.data().resource_limits_flag();
     let mut snapi_env_state: SnapiEnv = std::ptr::null_mut();
