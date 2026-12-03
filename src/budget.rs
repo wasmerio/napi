@@ -1267,17 +1267,6 @@ impl LinearMemory for BudgetedMemory {
         }
     }
 
-    fn reset(&mut self) -> Result<(), MemoryError> {
-        self.inner.reset()?;
-        // reset only ever shrinks; release the freed bytes.
-        let after = pages_to_bytes(self.inner.size());
-        let previous = self.charge.bytes.swap(after, Ordering::AcqRel);
-        if previous > after {
-            self.budget().uncharge(Pool::WasmLinear, previous - after);
-        }
-        Ok(())
-    }
-
     fn vmmemory(&self) -> std::ptr::NonNull<VMMemoryDefinition> {
         self.inner.vmmemory()
     }
