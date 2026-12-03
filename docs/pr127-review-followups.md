@@ -178,10 +178,12 @@ graph. Later evaluation could recurse into an uninstantiated replacement,
 assert in Debug, or crash in Release. V8 kept its previously instantiated
 graph, producing different behavior for the same API sequence.
 
-Both providers now reject linking after instantiation with
-`ERR_VM_MODULE_ALREADY_LINKED`. `RelinkingAnInstantiatedModuleIsRefused`
-checks that the replacement is refused and evaluation still produces the
-original dependency's value. Supplying links before instantiation remains
+Both providers now keep the instantiated graph when a module is linked after
+instantiation. This first threw `ERR_VM_MODULE_ALREADY_LINKED`, but Node's
+`ModuleWrap::Link` has no status check and Node's ESM loader relinks cached
+modules, so EdgeJS ESM apps failed to start. Relinking now succeeds without
+replacing anything. `RelinkingAnInstantiatedModuleKeepsItsGraph` checks that
+and that evaluation still produces the original dependency's value. Supplying links before instantiation remains
 supported; this is a state-boundary check rather than a ban on all repeated
 calls before instantiation.
 
