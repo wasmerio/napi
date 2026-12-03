@@ -418,7 +418,9 @@ refuses subsequent instantiation through such a link; QuickJS already owns
 its linked engine module and may continue using it. Avoid explicit dependency
 destruction while an importer still needs it.
 
-Linking after instantiation is refused with `ERR_VM_MODULE_ALREADY_LINKED`.
+Linking after instantiation succeeds and changes nothing: the instantiated
+graph keeps its dependencies. Node's `ModuleWrap::Link` has no status check,
+and Node's ESM loader links a cached module again after instantiating it.
 Cross-realm links are refused with `ERR_VM_MODULE_DIFFERENT_CONTEXT` on both
 providers. A require facade always uses the wrapped module's creation realm.
 QuickJS reports pending asynchronous evaluation as evaluated, as V8's public

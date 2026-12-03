@@ -803,8 +803,12 @@ napi_status napi_module_wrap__::link(unofficial_napi_module module,
     return throw_error("ERR_VM_MODULE_LINK_FAILURE", "linked modules array length mismatch");
   if (count > 0 && linked_modules == nullptr)
     return throw_error("ERR_VM_MODULE_LINK_FAILURE", "linked module missing");
+  // Like Node's ModuleWrap::Link, relinking is not an error. Node's ESM loader
+  // links a cached module again after it was instantiated. Keep the
+  // instantiated graph: replacing its requests could reach an uninstantiated
+  // module during evaluation.
   if (JS_GetModuleStatus(ctx_, entry->module) != JS_MODULE_STATUS_UNLINKED)
-    return throw_error("ERR_VM_MODULE_ALREADY_LINKED", "Module is already linked");
+    return napi_ok;
   // Validate before replacing any existing links.
   for (size_t i = 0; i < count; ++i)
   {
