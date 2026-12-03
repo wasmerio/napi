@@ -30,7 +30,7 @@ extern "C" void napi_host_guest_heap_release(void* ctx) {
 #include <v8.h>
 
 // Provider-private env creation with the embedder's WebAssembly policy
-// (NapiWebAssemblyPolicy: 0 restricted, 1 unmetered) and resource limits
+// (NapiWebAssemblyPolicy: 0 restricted, 1 unmetered, 2 metered) and resource limits
 // (nonzero: a budgeted or managed application).
 extern "C" napi_status snapi_private_create_env(
     int32_t module_api_version,
@@ -163,6 +163,7 @@ namespace {
 
 constexpr uint32_t kWebAssemblyRestricted = 0;
 constexpr uint32_t kWebAssemblyAllowUnmetered = 1;
+constexpr uint32_t kWebAssemblyAllowMetered = 2;
 
 // Compiles (module (func (export "add") (param i32 i32) (result i32)
 // local.get 0 local.get 1 i32.add)) with the JS API, which asks the isolate's
@@ -229,7 +230,7 @@ TEST_F(Test21General, UnknownWebAssemblyPolicyIsRefusedAfterTakingTheGuestHeap) 
   napi_env env = nullptr;
   unofficial_napi_env_owner owner = nullptr;
   EXPECT_EQ(snapi_private_create_env(NAPI_TEST_MODULE_API_VERSION, &options,
-                                     kWebAssemblyAllowUnmetered + 1, 0, &env, &owner),
+                                     kWebAssemblyAllowMetered + 1, 0, &env, &owner),
             napi_invalid_arg);
   EXPECT_EQ(env, nullptr);
   EXPECT_EQ(owner, nullptr);
