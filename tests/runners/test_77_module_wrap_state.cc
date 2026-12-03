@@ -1094,15 +1094,20 @@ TEST_F(Test77ModuleWrapState, InstantiatingAModuleWhileItEvaluates) {
   }
 }
 
-TEST_F(Test77ModuleWrapState, RelinkingAnInstantiatedModuleIsRefused) {
+// Node's ModuleWrap::Link has no status check, and Node's ESM loader links a
+// module again after it was instantiated (a second ModuleJob for a cached
+// module). Relinking then succeeds and keeps the instantiated graph.
+TEST_F(Test77ModuleWrapState, RelinkingAnInstantiatedModuleKeepsItsGraph) {
   EnvScope s(runtime_.get());
   auto importer = CreateSourceTextModule(s.env, "import {value} from 'dep'; export {value};");
   auto first = CreateSourceTextModule(s.env, "export const value = 'first';");
   auto second = CreateSourceTextModule(s.env, "export const value = 'second';");
   ASSERT_EQ(unofficial_napi_module_wrap_link(s.env, importer, 1, &first), napi_ok);
   ASSERT_EQ(unofficial_napi_module_wrap_instantiate(s.env, importer), napi_ok);
-  EXPECT_EQ(unofficial_napi_module_wrap_link(s.env, importer, 1, &second), napi_pending_exception);
-  EXPECT_EQ(TakePendingMessage(s.env), "Module is already linked");
+  EXPECT_EQ(unofficial_napi_module_wrap_link(s.env, importer, 1, &first), napi_ok);
+  EXPECT_FALSE(ExceptionPending(s.env));
+  EXPECT_EQ(unofficial_napi_module_wrap_link(s.env, importer, 1, &second), napi_ok);
+  EXPECT_FALSE(ExceptionPending(s.env));
   napi_value ns = nullptr;
   ASSERT_EQ(unofficial_napi_module_wrap_evaluate_sync(s.env, importer, nullptr, nullptr, &ns), napi_ok);
   napi_value value = nullptr;
