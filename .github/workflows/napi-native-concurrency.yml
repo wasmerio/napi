@@ -10,6 +10,7 @@ on:
       - "Cargo.standalone.toml"
       - "build.rs"
       - "cargo-standalone.sh"
+      - ".github/actions/setup-wasmer-sources/**"
       - "include/**"
       - "lib/**"
       - "rust-toolchain.toml"
@@ -26,6 +27,7 @@ on:
       - "Cargo.standalone.toml"
       - "build.rs"
       - "cargo-standalone.sh"
+      - ".github/actions/setup-wasmer-sources/**"
       - "include/**"
       - "lib/**"
       - "rust-toolchain.toml"
@@ -55,6 +57,10 @@ jobs:
       RUST_BACKTRACE: "1"
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-wasmer-sources
+        with:
+          github-app-client-id: ${{ secrets.CROSS_DEPENDENCY_GITHUB_APP_CLIENT_ID }}
+          github-app-private-key: ${{ secrets.CROSS_DEPENDENCY_GITHUB_APP_PRIVATE_KEY }}
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
