@@ -1,10 +1,10 @@
 # Standalone WASIX runner
 
-`cargo-standalone.sh` builds against the engine and the WASIX runtime that
+`cargo-standalone.sh` builds against the engine and the SDK that
 `Cargo.standalone.toml` names: the engine is `wasmerio/wasmer-runtime`, and
-WASIX is the WASIX v2 runtime of `wasmerio/wasmer-next`, pinned to one
-revision. `Cargo.standalone.lock` records the revision of the engine. Use the
-repository's Rust toolchain and lockfile:
+the SDK, with WASIX in it, is `wasmer-sdk` of `wasmerio/wasmer-next`, pinned to
+one revision. `Cargo.standalone.lock` records the revision of the engine. Use
+the repository's Rust toolchain and lockfile:
 
 ```sh
 ./cargo-standalone.sh build --locked --release --features cli --bin napi_wasmer
@@ -46,23 +46,34 @@ from a build without `cli-llvm` also fails.
 
 CLI module caches are separated into `cranelift` and `llvm` subdirectories
 under `WASMER_NAPI_CACHE_DIR` (by default, the temporary directory's
-`wasmer-napi-cache`). Use a fresh cache root when comparing different Wasmer
-source revisions, and warm each guest before measuring steady-state throughput.
+`wasmer-napi-cache`). Each is the cache root of an SDK client, which keeps
+compiled modules below `cache-v1/compiled`. Use a fresh cache root when
+comparing different Wasmer source revisions, and warm each guest before
+measuring steady-state throughput.
 
 ## How a guest runs
 
-The runner starts a WASIX v2 machine and registers N-API with it as an
-instance extension (`wasmer_napi::NapiExtension`), next to the one for the
-WebAssembly C API imports. The machine runs WASIX v1 guests through its
+The runner is an embedder of `wasmer-sdk` (`src/cli.rs`). It creates a client
+and a sandbox, and gives the sandbox N-API as an extension made for each
+command (`NapiExtension::for_command`), next to the one for the WebAssembly C
+API imports. The guest is a command of that sandbox. WASIX, which runs it, is
+the SDK's: this crate names no WASIX crate. WASIX v1 guests run through its
 compatibility layer, so the guests the runner ran before still run.
 
-The machine compiles a guest after preparing it: it adds preemption points,
-routes atomic waits and `memory.grow` through itself and defers the start
-function. The cache holds the prepared module, keyed by its bytes.
+`NapiExtension::for_command` asks the sandbox for three things on behalf of the
+command:
 
-Each guest thread, the main one included, runs on a host thread with a 64 MiB
-stack. V8 runs on that stack below the machine's own frames, which are several
-megabytes deep in a debug build.
+- **Engines of the command's own**, with the tunables that charge guest memory
+  to the `NapiCtx`'s budget. The command keeps the modules it compiles in
+  memory to itself and shares them on disk.
+- **A call when the command is killed**, which stops the context's JavaScript.
+  JavaScript that loops makes no system call, so no signal reaches it.
+- **A 64 MiB stack for each guest thread**, the main one included. V8 runs on
+  that stack below WASIX's own frames, which are several megabytes deep in a
+  debug build.
+
+The mounts are the sandbox's host directories, the guest's network is the
+host's, and a terminal on stdin becomes the guest's console.
 
 JavaScript calls into the guest from inside V8, where the host cannot suspend.
 A guest function called that way runs to its end on the same host thread, which

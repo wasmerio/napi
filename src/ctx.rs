@@ -486,6 +486,12 @@ impl NapiCtx {
         }
     }
 
+    /// Whether the context was stopped for good ([`NapiRuntimeControl::terminate_all`]).
+    #[cfg(test)]
+    pub(crate) fn host_stopped(&self) -> bool {
+        self.inner.host_stopped.load(Ordering::Acquire)
+    }
+
     pub fn new_session(&self, module: &Module) -> Result<NapiSession> {
         let previous = self.inner.active_sessions.fetch_add(1, Ordering::AcqRel);
         if let Some(max_sessions) = self.inner.limits.max_sessions
