@@ -37,6 +37,10 @@ jobs:
       CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-wasmer-sources
+        with:
+          github-app-client-id: ${{ secrets.CROSS_DEPENDENCY_GITHUB_APP_CLIENT_ID }}
+          github-app-private-key: ${{ secrets.CROSS_DEPENDENCY_GITHUB_APP_PRIVATE_KEY }}
       - uses: actions/setup-node@v4
         with:
           node-version: 26
