@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncReadExt};
 #[cfg(feature = "cli-llvm")]
 use wasmer::sys::LLVM;
-use wasmer::sys::{Cranelift, EngineBuilder, Features};
+use wasmer::sys::{CompilerConfig, Cranelift, EngineBuilder, Features, Target};
 use wasmer_c_api_imports_wasixv2::WasmCapiExtension;
 use wasmer_sdk::{
     CacheConfig, Command, EngineFactory, MountMode, NetworkPolicy, RegistryConfig, Sandbox, Stdio,
@@ -60,17 +60,27 @@ impl CliCompiler {
         }
     }
 
-    /// An engine that compiles modules using `features`. The sandbox gives each
-    /// command a copy of it that charges guest memory to the command's N-API
-    /// budget ([`NapiExtension::for_command`]).
+    /// An engine that compiles modules using `features`, and every feature the
+    /// compiler supports besides: the SDK does not validate a module to learn
+    /// its features. The sandbox gives each command a copy of it that charges
+    /// guest memory to the command's N-API budget ([`NapiExtension::for_command`]).
     fn engine(self, features: &Features) -> wasmer::Engine {
-        let builder = match self {
-            Self::Cranelift => EngineBuilder::new(Cranelift::default()),
+        match self {
+            Self::Cranelift => engine_with(Cranelift::default(), features),
             #[cfg(feature = "cli-llvm")]
-            Self::Llvm => EngineBuilder::new(LLVM::default()),
-        };
-        builder.set_features(Some(features.clone())).engine().into()
+            Self::Llvm => engine_with(LLVM::default(), features),
+        }
     }
+}
+
+/// An engine of `config` with `features` and every feature `config` supports.
+fn engine_with(config: impl CompilerConfig + 'static, features: &Features) -> wasmer::Engine {
+    let mut enabled = config.supported_features_for_target(&Target::default());
+    enabled.extend(features);
+    EngineBuilder::new(config)
+        .set_features(Some(enabled))
+        .engine()
+        .into()
 }
 
 /// Where the runner keeps what it compiled, one directory per compiler.
