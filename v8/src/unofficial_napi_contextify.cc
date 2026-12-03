@@ -3005,9 +3005,11 @@ napi_status NAPI_CDECL unofficial_napi_module_wrap_link(
     return napi_pending_exception;
   }
 
+  // Like Node's ModuleWrap::Link, relinking is not an error. Node's ESM loader
+  // links a cached module again after it was instantiated. The instantiated
+  // graph is kept, so later evaluation sees the original dependencies.
   if (record->module.Get(env->isolate)->GetStatus() != v8::Module::kUninstantiated) {
-    ThrowCodeError(env, "ERR_VM_MODULE_ALREADY_LINKED", "Module is already linked");
-    return napi_pending_exception;
+    return napi_ok;
   }
   for (size_t i = 0; i < count; ++i) {
     ModuleWrapRecord* linked = linked_modules != nullptr
