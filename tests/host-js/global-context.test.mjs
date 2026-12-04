@@ -120,6 +120,19 @@ test('a guest process assignment does not replace the worker process', () => {
   assert.deepEqual(a.scope.process,{guest:'a'});
 });
 
+test('a callback carries its napi_create_function name as `name`', () => {
+  const a=create();
+  const named=callback(a,()=>1,undefined,'answer');
+  assert.equal(named.name,'answer');
+  assert.equal(Object.hasOwn(named,'displayName'),false);
+  const descriptor=Object.getOwnPropertyDescriptor(named,'name');
+  assert.equal(descriptor.writable,false);
+  assert.equal(descriptor.enumerable,false);
+  assert.equal(descriptor.configurable,true);
+  assert.equal(callback(a,()=>1).name,'');
+  runtime.wasmer_napi_release_global_context(a);
+});
+
 test('closing an inactive context disables only its callbacks', () => {
   const a=create(), b=create();
   const fnA=callback(a,(receiver,args)=>({receiver,args}));

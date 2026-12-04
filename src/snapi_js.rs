@@ -348,6 +348,10 @@ export function wasmer_napi_symbol(description) {
 export function wasmer_napi_string(value) {
   return String(value);
 }
+export function wasmer_napi_coerce_to_string(value) {
+  // Node-API uses ToString, which rejects Symbols.
+  return `${value}`;
+}
 export function wasmer_napi_number(value) {
   return Number(value);
 }
@@ -792,15 +796,16 @@ function wasmerNapiSyncGlobalScope(context, snapshot) {
   });
   return context.scope;
 }
+const wasmerNapiDefineProperty = Object.defineProperty;
 // `realm` is the context of the realm the function belongs to, undefined for
 // the env's own. Only the returned function holds it, so a realm whose only
 // remaining reference is one of its functions is collected with that function.
-export function wasmer_napi_make_callback(context, dispatch, realm) {
+export function wasmer_napi_make_callback(context, dispatch, realm, name = '') {
   const callbacks = context.callbacks;
   const index = callbacks.dispatches.push(dispatch) - 1;
   // Capture only the flag: a retained wrapper must not keep its context alive.
   const nativeRealm = context.nativeRealm === true;
-  return function (...args) {
+  const fn = function (...args) {
     const dispatch = callbacks.dispatches?.[index];
     // new.target lets napi_get_new_target tell construction from a call.
     if (!nativeRealm || dispatch === undefined) return dispatch?.(this, args, new.target, realm);
@@ -816,6 +821,10 @@ export function wasmer_napi_make_callback(context, dispatch, realm) {
       wasmerNapiNativeRealm.leaveCallback();
     }
   };
+  wasmerNapiDefineProperty(fn, 'name', {
+    __proto__: null, value: name, writable: false, enumerable: false, configurable: true,
+  });
+  return fn;
 }
 function wasmerNapiCreateGlobalScope(scopeTarget, fallback = globalThis) {
   const scope = new Proxy(scopeTarget, {
@@ -1700,6 +1709,7 @@ extern "C" {
         context: &JsValue,
         dispatch: &Function,
         realm: &JsValue,
+        name: &str,
     ) -> Function;
     fn wasmer_napi_enqueue_microtask(callback: &Function);
     fn wasmer_napi_event_loop_checkpoint(
@@ -1752,6 +1762,8 @@ extern "C" {
     fn wasmer_napi_symbol(description: &JsValue) -> JsValue;
     #[wasm_bindgen(catch)]
     fn wasmer_napi_string(value: &JsValue) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn wasmer_napi_coerce_to_string(value: &JsValue) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(catch)]
     fn wasmer_napi_number(value: &JsValue) -> Result<JsValue, JsValue>;
     fn wasmer_napi_console_error(message: &str);
@@ -4454,15 +4466,12 @@ pub unsafe extern "C" fn snapi_bridge_create_function(
     ) as Box<CallbackFn>);
     let undefined = JsValue::UNDEFINED;
     let realm = s.current_realm().unwrap_or(&undefined);
-    let function =
-        wasmer_napi_make_callback(&s.global_context, closure.as_ref().unchecked_ref(), realm);
-    if !name.is_null() {
-        let _ = Reflect::set(
-            &function,
-            &JsValue::from_str("displayName"),
-            &JsValue::from_str(&function_name),
-        );
-    }
+    let function = wasmer_napi_make_callback(
+        &s.global_context,
+        closure.as_ref().unchecked_ref(),
+        realm,
+        &function_name,
+    );
     s.closures.push(closure);
     let id = s.agent.insert(function.into());
     unsafe { write(out, id) }.map_or_else(|e| e, |_| NAPI_OK)
@@ -6867,7 +6876,7 @@ pub unsafe extern "C" fn snapi_bridge_coerce_to_string(
     };
     // Convert in JS: a round trip through a Rust String would cost two
     // transcodes and replace lone surrogates with U+FFFD.
-    match wasmer_napi_string(&value) {
+    match wasmer_napi_coerce_to_string(&value) {
         Ok(text) => {
             let id = state.agent.insert_primitive(text);
             unsafe { write(out_id, id) }.map_or_else(|err| err, |()| NAPI_OK)
@@ -9241,6 +9250,26 @@ mod tests {
                 .get(out)
                 .and_then(JsValue::as_string);
             assert_eq!(text.as_deref(), Some("1.5"));
+        });
+    }
+
+    #[wasm_bindgen_test]
+    fn coerce_to_string_rejects_a_symbol_as_to_string_does() {
+        with_env(|env, state| {
+            let symbol = state
+                .agent
+                .insert_primitive(js_sys::Symbol::for_("napi").into());
+            let mut out = 0;
+            assert_eq!(
+                unsafe { snapi_bridge_coerce_to_string(env, symbol, &mut out) },
+                NAPI_PENDING_EXCEPTION
+            );
+            let error = unsafe { env_mut(env) }
+                .unwrap()
+                .last_exception
+                .take()
+                .expect("an exception");
+            assert!(error.is_instance_of::<js_sys::TypeError>(), "{error:?}");
         });
     }
 
