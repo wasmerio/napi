@@ -17,6 +17,8 @@
 #include <optional>
 #include <random>
 #include <sstream>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -942,6 +944,50 @@ void OOMErrorCallback(const char* location, const v8::OOMDetails& details) {
       agent->principal_env, location, details.is_heap_oom, details.detail);
 }
 
+// The guest's engine flags without the ones for features this V8 ships: V8
+// removed those flags, and it stops at a flag it does not know, ignoring
+// every flag after it. A guest built for an older V8 still passes them. Every
+// spelling V8 would read as one of them is dropped: `-` or `--`, `_` or `-`
+// in the name, a `no` or `no-` prefix, an `=value` suffix. A guest cannot
+// turn those features off with them either.
+bool IsShippedFeatureFlag(std::string_view flag) {
+  static constexpr std::string_view kShipped[] = {
+      "experimental-wasm-jspi",
+      "experimental-wasm-exnref",
+  };
+  if (flag.empty() || flag[0] != '-') return false;
+  flag.remove_prefix(flag.size() > 1 && flag[1] == '-' ? 2 : 1);
+  flag = flag.substr(0, flag.find('='));
+  std::string name(flag);
+  std::replace(name.begin(), name.end(), '_', '-');
+  std::string_view bare(name);
+  if (bare.substr(0, 3) == "no-") {
+    bare.remove_prefix(3);
+  } else if (bare.substr(0, 2) == "no") {
+    bare.remove_prefix(2);
+  }
+  return std::find(std::begin(kShipped), std::end(kShipped), bare) != std::end(kShipped);
+}
+
+std::string WithoutShippedFeatureFlags(const char* flags, size_t length) {
+  // The characters isspace accepts, which V8 splits flags on.
+  static constexpr char kSpace[] = " \t\n\v\f\r";
+  std::string kept;
+  std::string_view rest(flags, length);
+  while (!rest.empty()) {
+    size_t start = rest.find_first_not_of(kSpace);
+    if (start == std::string_view::npos) break;
+    rest.remove_prefix(start);
+    size_t end = std::min(rest.find_first_of(kSpace), rest.size());
+    std::string_view flag = rest.substr(0, end);
+    rest.remove_prefix(end);
+    if (IsShippedFeatureFlag(flag)) continue;
+    if (!kept.empty()) kept.push_back(' ');
+    kept.append(flag);
+  }
+  return kept;
+}
+
 // ConfigureRuntime with g_runtime_mu held.
 napi_status ConfigureRuntimeLocked(const char* engine_flags,
                                    size_t engine_flags_length) {
@@ -959,8 +1005,13 @@ napi_status ConfigureRuntimeLocked(const char* engine_flags,
   }
 
   if (engine_flags_length > 0) {
-    v8::V8::SetFlagsFromString(engine_flags,
-                               static_cast<int>(engine_flags_length));
+    // g_runtime keeps the guest's string as given: later guests are compared
+    // against that.
+    const std::string flags =
+        WithoutShippedFeatureFlags(engine_flags, engine_flags_length);
+    if (!flags.empty()) {
+      v8::V8::SetFlagsFromString(flags.c_str(), flags.size());
+    }
   }
   // After the caller's flags (see kManagedV8Flags).
   if (g_managed_runtime_requested.load(std::memory_order_acquire)) {
