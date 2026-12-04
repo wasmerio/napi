@@ -38,7 +38,7 @@ pub(crate) use env::NapiEnv;
 #[cfg(all(target_arch = "wasm32", feature = "js"))]
 pub(crate) use env::{GuestBackingStoreMapping, HostBufferCopy};
 #[cfg(feature = "extension")]
-pub use extension::NapiExtension;
+pub use extension::{GUEST_STACK_BYTES, NapiExtension};
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
 pub use lane::{BackgroundTaskScope, ManagedV8Lane, ManagedV8LaneActivator};
 
