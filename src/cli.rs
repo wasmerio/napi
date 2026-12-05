@@ -10,7 +10,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 #[cfg(feature = "cli-llvm")]
 use wasmer::sys::LLVM;
 use wasmer::sys::{CompilerConfig, Cranelift, EngineBuilder, Features, Target};
-use wasmer_c_api_imports_wasixv2::WasmCapiExtension;
+use wasmer_c_api_imports_extension::WasmCapiExtension;
 use wasmer_sdk::{
     CacheConfig, Command, EngineFactory, MountMode, NetworkPolicy, RegistryConfig, Sandbox, Stdio,
     Wasmer, WasmerConfig,

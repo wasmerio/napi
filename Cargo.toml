@@ -29,7 +29,7 @@ extension = ["dep:wasmer-extension", "dep:tokio", "tokio/rt"]
 cli = [
   "extension",
   "dep:wasmer-sdk",
-  "dep:wasmer-c-api-imports-wasixv2",
+  "dep:wasmer-c-api-imports-extension",
   "tokio/io-util",
   "tokio/macros",
   "tokio/signal",
@@ -51,7 +51,7 @@ wasmer-sdk = { path = "../sdk/native", optional = true, default-features = false
   "sys",
   "wasix",
 ] }
-wasmer-c-api-imports-wasixv2 = { version = "=7.5.0", path = "../c-api-imports-wasixv2", optional = true, default-features = false, features = [
+wasmer-c-api-imports-extension = { version = "=7.5.0", path = "../c-api-imports-extension", optional = true, default-features = false, features = [
   "sys",
 ] }
 wasmer-extension = { path = "../extension", optional = true }
