@@ -121,7 +121,7 @@ const EXTENSION_IMPORTS: usize = 81;
 mod tests {
     use super::*;
     use crate::{NAPI_EXTENSION_WASMER_MODULE_NAME, NAPI_MODULE_NAME, NapiCtx};
-    use wasmer::{AsStoreMut, Module, Store};
+    use wasmer_engine::{AsStoreMut, Module, Store};
 
     #[test]
     fn lists_match_what_is_registered() {

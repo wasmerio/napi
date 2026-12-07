@@ -11,7 +11,7 @@
 
 use std::sync::mpsc::Sender;
 
-use wasmer::{
+use wasmer_engine::{
     AsStoreMut, Engine, Function, Imports, Instance, Memory, MemoryType, Module, Pages,
     RuntimeError, SharedMemory, Store, TypedFunction, WasmTypeList,
 };
@@ -594,7 +594,7 @@ impl Guest {
         self.call0("nested_token")
     }
 
-    pub fn try_message(&mut self) -> Result<i32, wasmer::RuntimeError> {
+    pub fn try_message(&mut self) -> Result<i32, wasmer_engine::RuntimeError> {
         self.function::<(), i32>("message").call(&mut self.store)
     }
 

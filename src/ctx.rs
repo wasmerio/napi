@@ -3,7 +3,9 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
-use wasmer::{Extern, ExternType, FunctionEnv, Imports, Instance, Module, StoreMut, Table, Value};
+use wasmer_engine::{
+    Extern, ExternType, FunctionEnv, Imports, Instance, Module, StoreMut, Table, Value,
+};
 
 use crate::{
     NAPI_EXTENSION_WASMER_MODULE_NAME, NAPI_EXTENSION_WASMER_MODULE_PREFIX, NAPI_MODULE_NAME,
@@ -234,8 +236,8 @@ impl std::fmt::Debug for NapiCtxInner {
 
 struct NapiSessionInner {
     ctx: Arc<NapiCtxInner>,
-    imported_memory_type: Option<wasmer::MemoryType>,
-    imported_table_type: Option<wasmer::TableType>,
+    imported_memory_type: Option<wasmer_engine::MemoryType>,
+    imported_table_type: Option<wasmer_engine::TableType>,
     func_env: Mutex<Option<FunctionEnv<NapiEnv>>>,
 }
 
@@ -606,7 +608,7 @@ impl NapiRuntimeHooks {
         module: &Module,
         store: &mut StoreMut<'_>,
         instance: &Instance,
-        imported_memory: Option<&wasmer::Memory>,
+        imported_memory: Option<&wasmer_engine::Memory>,
         state: NapiInstantiationState,
     ) -> Result<()> {
         self.configure_instance_within(module, store, instance, imported_memory, state, None)
@@ -622,7 +624,7 @@ impl NapiRuntimeHooks {
         module: &Module,
         store: &mut StoreMut<'_>,
         instance: &Instance,
-        imported_memory: Option<&wasmer::Memory>,
+        imported_memory: Option<&wasmer_engine::Memory>,
         state: NapiInstantiationState,
         memory_limit: Option<u64>,
     ) -> Result<()> {
@@ -679,7 +681,7 @@ impl NapiSession {
                 };
                 memory
             } else {
-                let memory = wasmer::Memory::new(&mut *store, memory_type)?;
+                let memory = wasmer_engine::Memory::new(&mut *store, memory_type)?;
                 import_object.define("env", "memory", memory.clone());
                 memory
             };
@@ -709,7 +711,7 @@ impl NapiSession {
         &self,
         store: &mut StoreMut<'_>,
         instance: &Instance,
-        imported_memory: Option<&wasmer::Memory>,
+        imported_memory: Option<&wasmer_engine::Memory>,
     ) -> Result<()> {
         self.configure_instance_within(store, instance, imported_memory, None)
     }
@@ -735,7 +737,7 @@ impl NapiSession {
         &self,
         store: &mut StoreMut<'_>,
         instance: &Instance,
-        imported_memory: Option<&wasmer::Memory>,
+        imported_memory: Option<&wasmer_engine::Memory>,
         memory_limit: Option<u64>,
     ) -> Result<()> {
         let func_env = {
@@ -817,7 +819,7 @@ fn napi_wasmer_extension_version_from_namespace(
 mod tests {
     use super::NapiCtx;
     use crate::{NapiVersion, NapiWasmerExtensionVersion};
-    use wasmer::{AsStoreMut, Instance, Module, Store};
+    use wasmer_engine::{AsStoreMut, Instance, Module, Store};
     use wat::parse_str;
 
     const EMPTY_WASM_MODULE: &[u8] = b"\0asm\x01\0\0\0";

@@ -39,7 +39,7 @@ pub(crate) enum MessageMemory {
     /// gone.
     Shared {
         heap: Arc<GuestHeap>,
-        _mapping: wasmer::SharedMemory,
+        _mapping: wasmer_engine::SharedMemory,
     },
     /// A memory only its own store uses: only that store can take the
     /// message, and while it can, it keeps the mapping. Held weakly, so the
@@ -165,7 +165,7 @@ impl Drop for PendingMessages {
 mod tests {
     use std::sync::Arc;
 
-    use wasmer::{AsStoreMut, Memory, MemoryType, Pages, Store};
+    use wasmer_engine::{AsStoreMut, Memory, MemoryType, Pages, Store};
 
     use super::{MessageMemory, QueuedMessage};
     use crate::{budget::ResourceBudget, guest_heap::GuestHeap};

@@ -14,8 +14,8 @@ js = [
   "dep:js-sys",
   "dep:wasm-bindgen",
   "dep:wasm-bindgen-futures",
-  "wasmer/async",
-  "wasmer/js-default",
+  "wasmer-engine/async",
+  "wasmer-engine/js-default",
 ]
 # Implements `wasmer_extension::InstanceExtension` as `NapiExtension`, for runtimes that
 # take instance extensions (a WASIX v2 machine, for one).
@@ -36,7 +36,7 @@ cli = [
 ]
 
 # Compile the standalone CLI with LLVM instead of its default Cranelift backend.
-cli-llvm = ["cli", "wasmer/llvm"]
+cli-llvm = ["cli", "wasmer-engine/llvm"]
 
 [dependencies]
 anyhow = "1"
@@ -46,7 +46,7 @@ anyhow = "1"
 # by this same branch, and a build has one engine only if this manifest names
 # it the same way, so the revision of the engine is the one
 # Cargo.standalone.lock records.
-wasmer = { package = "wasmer-engine", git = "https://github.com/wasmerio/wasmer-runtime", branch = "main", default-features = false }
+wasmer-engine = { git = "https://github.com/wasmerio/wasmer-runtime", branch = "main", default-features = false }
 
 # These dependencies are ONLY needed for the standalone runner, which runs
 # guests on WASIX through the SDK.
@@ -72,7 +72,7 @@ wasm-bindgen-futures = { version = "0.4", optional = true }
 # A guest callback that V8 calls runs to completion from inside V8's frames,
 # which takes the engine's async calls: a WASIX v2 guest's syscalls are async
 # imports, and one that has to wait would trap on a synchronous call.
-wasmer = { package = "wasmer-engine", git = "https://github.com/wasmerio/wasmer-runtime", branch = "main", default-features = false, features = [
+wasmer-engine = { git = "https://github.com/wasmerio/wasmer-runtime", branch = "main", default-features = false, features = [
   "sys-default",
   "async",
 ] }

@@ -6,7 +6,7 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
-use wasmer::{AsStoreMut, Imports, Instance, Memory, Module, Store, TypedFunction};
+use wasmer_engine::{AsStoreMut, Imports, Instance, Memory, Module, Store, TypedFunction};
 use wasmer_napi::NapiCtx;
 
 const AUTO: u32 = u32::MAX;
@@ -143,7 +143,7 @@ impl Guest {
         guest
     }
 
-    fn typed<A: wasmer::WasmTypeList, R: wasmer::WasmTypeList>(
+    fn typed<A: wasmer_engine::WasmTypeList, R: wasmer_engine::WasmTypeList>(
         &self,
         name: &str,
     ) -> TypedFunction<A, R> {

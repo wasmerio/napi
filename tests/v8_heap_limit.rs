@@ -16,7 +16,7 @@ use std::{
     thread,
 };
 
-use wasmer::{AsStoreMut, Imports, Instance, Module, Store};
+use wasmer_engine::{AsStoreMut, Imports, Instance, Module, Store};
 
 mod wat_guest;
 use wasmer_napi::NapiCtx;

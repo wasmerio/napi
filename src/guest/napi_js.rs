@@ -6,12 +6,14 @@
 
 use std::ffi::{CString, c_void};
 
-use wasmer::{AsStoreMut, AsStoreRef, Function, FunctionEnv, FunctionEnvMut, Imports, namespace};
+use wasmer_engine::{
+    AsStoreMut, AsStoreRef, Function, FunctionEnv, FunctionEnvMut, Imports, namespace,
+};
 
 #[cfg(all(target_arch = "wasm32", feature = "js"))]
 use wasm_bindgen::JsValue;
 #[cfg(all(target_arch = "wasm32", feature = "js"))]
-use wasmer::AsyncEnv;
+use wasmer_engine::AsyncEnv;
 
 use crate::{
     NAPI_EXTENSION_WASMER_MODULE_NAME, NAPI_MODULE_NAME, NapiEnv,
