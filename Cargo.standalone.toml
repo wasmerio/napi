@@ -46,18 +46,18 @@ anyhow = "1"
 # by this same branch, and a build has one engine only if this manifest names
 # it the same way, so the revision of the engine is the one
 # Cargo.standalone.lock records.
-wasmer = { git = "https://github.com/wasmerio/wasmer-runtime", branch = "main", default-features = false }
+wasmer = { package = "wasmer-engine", git = "https://github.com/wasmerio/wasmer-runtime", branch = "main", default-features = false }
 
 # These dependencies are ONLY needed for the standalone runner, which runs
 # guests on WASIX through the SDK.
-wasmer-sdk = { git = "https://github.com/wasmerio/wasmer-next", rev = "c2845adb332ef35152189d165dd7ecae2ea4de08", optional = true, default-features = false, features = [
+wasmer-sdk = { git = "https://github.com/wasmerio/wasmer-next", rev = "1e4e930d186ef99505a7d1127b34c6d5a6638387", optional = true, default-features = false, features = [
   "sys",
   "wasix",
 ] }
-wasmer-c-api-imports-extension = { package = "wasmer-c-api-imports-wasixv2", git = "https://github.com/wasmerio/wasmer-next", rev = "c2845adb332ef35152189d165dd7ecae2ea4de08", optional = true, default-features = false, features = [
+wasmer-c-api-imports-extension = { git = "https://github.com/wasmerio/wasmer-next", rev = "1e4e930d186ef99505a7d1127b34c6d5a6638387", optional = true, default-features = false, features = [
   "sys",
 ] }
-wasmer-extension = { git = "https://github.com/wasmerio/wasmer-next", rev = "c2845adb332ef35152189d165dd7ecae2ea4de08", optional = true }
+wasmer-extension = { git = "https://github.com/wasmerio/wasmer-next", rev = "1e4e930d186ef99505a7d1127b34c6d5a6638387", optional = true }
 tokio = { version = "1", optional = true }
 enum-iterator = "2.3.0"
 offset-allocator = "0.2.0"
@@ -72,7 +72,7 @@ wasm-bindgen-futures = { version = "0.4", optional = true }
 # A guest callback that V8 calls runs to completion from inside V8's frames,
 # which takes the engine's async calls: a WASIX v2 guest's syscalls are async
 # imports, and one that has to wait would trap on a synchronous call.
-wasmer = { git = "https://github.com/wasmerio/wasmer-runtime", branch = "main", default-features = false, features = [
+wasmer = { package = "wasmer-engine", git = "https://github.com/wasmerio/wasmer-runtime", branch = "main", default-features = false, features = [
   "sys-default",
   "async",
 ] }

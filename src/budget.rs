@@ -39,7 +39,7 @@ use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use wasmer::sys::vm::{
     ExpectedValue, LinearMemory, MemoryError, ThreadConditions, VMMemory, VMMemoryDefinition,
-    VMSharedMemory, VMTable, VMTableDefinition, WaiterError,
+    VMSharedMemory, VMTable, VMTableDefinition, Waiter, WaiterError,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use wasmer::sys::{BaseTunables, Tunables};
@@ -1304,10 +1304,11 @@ impl LinearMemory for BudgetedMemory {
         dst: u32,
         expected: ExpectedValue,
         timeout: Option<Duration>,
+        waiter: &Arc<Waiter>,
     ) -> Result<u32, WaiterError> {
         // SAFETY: forwarded verbatim to the inner memory, whose contract we
         // inherit; `dst` validity/alignment is the caller's responsibility.
-        unsafe { self.inner.do_wait(dst, expected, timeout) }
+        unsafe { self.inner.do_wait(dst, expected, timeout, waiter) }
     }
 
     fn do_notify(&mut self, dst: u32, count: u32) -> u32 {
