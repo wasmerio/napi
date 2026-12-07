@@ -1,4 +1,4 @@
-use wasmer::FunctionEnvMut;
+use wasmer_engine::FunctionEnvMut;
 
 use crate::NapiEnv;
 

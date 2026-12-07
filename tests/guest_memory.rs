@@ -6,7 +6,7 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
-use wasmer::{AsStoreMut, Imports, Instance, Memory, Module, Store, TypedFunction};
+use wasmer_engine::{AsStoreMut, Imports, Instance, Memory, Module, Store, TypedFunction};
 use wasmer_napi::NapiCtx;
 
 /// `napi_invalid_arg`.
@@ -128,7 +128,7 @@ impl Guest {
         create.call(&mut self.store).expect("create trapped");
     }
 
-    fn typed<A: wasmer::WasmTypeList, R: wasmer::WasmTypeList>(
+    fn typed<A: wasmer_engine::WasmTypeList, R: wasmer_engine::WasmTypeList>(
         &self,
         name: &str,
     ) -> TypedFunction<A, R> {

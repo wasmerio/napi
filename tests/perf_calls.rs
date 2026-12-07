@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use wasmer::{AsStoreMut, Engine, Imports, Instance, Memory, Module, Store, TypedFunction};
+use wasmer_engine::{AsStoreMut, Engine, Imports, Instance, Memory, Module, Store, TypedFunction};
 use wasmer_napi::NapiCtx;
 
 const SOURCE_PTR: u32 = 4096;
@@ -191,7 +191,7 @@ impl Guest {
         guest
     }
 
-    fn typed<A: wasmer::WasmTypeList, R: wasmer::WasmTypeList>(
+    fn typed<A: wasmer_engine::WasmTypeList, R: wasmer_engine::WasmTypeList>(
         &self,
         name: &str,
     ) -> TypedFunction<A, R> {

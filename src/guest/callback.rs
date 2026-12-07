@@ -1,7 +1,7 @@
 use std::{cell::Cell, ffi::c_void, sync::Arc};
 
-use wasmer::sys::vm::TrapCode;
-use wasmer::{AsyncEnv, FunctionEnv, FunctionEnvMut, RuntimeError, Value};
+use wasmer_engine::sys::vm::TrapCode;
+use wasmer_engine::{AsyncEnv, FunctionEnv, FunctionEnvMut, RuntimeError, Value};
 
 use super::callback_cache::CachedGuestCallback;
 use crate::{NapiEnv, snapi::SnapiEnv};
@@ -240,7 +240,7 @@ pub extern "C" fn snapi_host_invoke_wasm_finalizer(
 mod tests {
     use super::super::import::{Cx, import};
     use super::*;
-    use wasmer::{
+    use wasmer_engine::{
         AsStoreMut, Function, FunctionEnv, Instance, Module, Store, Table, TableType, Type, imports,
     };
 
@@ -335,11 +335,11 @@ mod tests {
     ) -> (FunctionEnv<NapiEnv>, *mut c_void, Instance) {
         let env = FunctionEnv::new(store, napi_env());
         let ctx = callback_ctx(&env);
-        let mut host = wasmer::Exports::new();
+        let mut host = wasmer_engine::Exports::new();
         for (name, function) in imports(store, &env, ctx) {
             host.insert(name, function);
         }
-        let mut import_object = wasmer::Imports::new();
+        let mut import_object = wasmer_engine::Imports::new();
         import_object.register_namespace("host", host);
         let module = Module::new(&store, wat).unwrap();
         let instance = Instance::new(store, &module, &import_object).unwrap();
@@ -516,7 +516,7 @@ mod tests {
             Function::new_typed_async(
                 &mut store,
                 &unit,
-                async move |_: &mut wasmer::AsyncEnv<()>| -> i32 {
+                async move |_: &mut wasmer_engine::AsyncEnv<()>| -> i32 {
                     let (sender, receiver) = std::sync::mpsc::channel::<std::task::Waker>();
                     let done = Arc::new(AtomicBool::new(false));
                     {
@@ -628,8 +628,10 @@ mod tests {
         // A fault of the callback's own code ends only the callback.
         let mut store = Store::default();
         let module =
-            wasmer::Module::new(&store, r#"(module (func (export "fault") unreachable))"#).unwrap();
-        let instance = wasmer::Instance::new(&mut store, &module, &wasmer::imports! {}).unwrap();
+            wasmer_engine::Module::new(&store, r#"(module (func (export "fault") unreachable))"#)
+                .unwrap();
+        let instance =
+            wasmer_engine::Instance::new(&mut store, &module, &wasmer_engine::imports! {}).unwrap();
         let fault = instance
             .exports
             .get_function("fault")

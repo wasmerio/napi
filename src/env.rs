@@ -14,10 +14,10 @@ use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
 use crate::guest::callback_cache::GuestCallbacks;
 #[cfg(all(target_arch = "wasm32", feature = "js"))]
-use wasmer::Function;
+use wasmer_engine::Function;
 #[cfg(all(target_arch = "wasm32", feature = "js"))]
-use wasmer::TypedFunction;
-use wasmer::{Memory, Table};
+use wasmer_engine::TypedFunction;
+use wasmer_engine::{Memory, Table};
 
 use crate::budget::{
     EnvHeapCharge, EnvRejected, HeapReservation, Pool, RequestedHeap, ResourceBudget,
@@ -603,9 +603,9 @@ impl NapiEnv {
     /// for the store's next env.
     #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
     pub(crate) fn guest_heap_for_env(
-        env: &mut wasmer::FunctionEnvMut<'_, Self>,
+        env: &mut wasmer_engine::FunctionEnvMut<'_, Self>,
     ) -> Option<Arc<crate::guest_heap::GuestHeap>> {
-        use wasmer::AsStoreMut;
+        use wasmer_engine::AsStoreMut;
 
         if let Some(heap) = &env.data().guest_heap {
             return Some(Arc::clone(heap));
@@ -1103,9 +1103,9 @@ mod tests {
     #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
     #[test]
     fn the_first_env_builds_the_one_heap_of_a_shared_memory() {
-        use wasmer::{FunctionEnv, MemoryType, Pages, Store};
+        use wasmer_engine::{FunctionEnv, MemoryType, Pages, Store};
 
-        const PAGE: u64 = wasmer::WASM_PAGE_SIZE as u64;
+        const PAGE: u64 = wasmer_engine::WASM_PAGE_SIZE as u64;
         let budget = ResourceBudget::unlimited();
         let env_on = |memory: Memory| {
             let mut env = NapiEnv::new(

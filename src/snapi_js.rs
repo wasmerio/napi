@@ -9833,7 +9833,7 @@ mod tests {
     /// zero their outputs. Exercise real Wasmer dispatch, not adapter inference.
     #[wasm_bindgen_test]
     fn guest_trusted_script_imports_report_unsupported_and_validate_outputs() {
-        use wasmer::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
+        use wasmer_engine::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
         let mut store = Store::default();
         let memory = Memory::new(&mut store, MemoryType::new(1, None, false)).unwrap();
         let env = new_env();
@@ -9932,7 +9932,7 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn guest_imports_enter_and_leave_realms() {
-        use wasmer::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
+        use wasmer_engine::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
 
         const TOKEN: u32 = 64;
         const OTHER_TOKEN: u32 = 72;
@@ -10064,7 +10064,7 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn guest_contextify_imports_resolve_contexts_to_realms() {
-        use wasmer::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
+        use wasmer_engine::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
 
         const SOURCE: u32 = 16;
         const RESULT: u32 = 32;

@@ -1,12 +1,14 @@
 use std::ffi::c_void;
 
 use wasm_bindgen::{JsCast, JsValue};
-use wasmer::{AsStoreMut, AsStoreRef, FunctionEnv, FunctionEnvMut, Store, Table, Value, js::AsJs};
+use wasmer_engine::{
+    AsStoreMut, AsStoreRef, FunctionEnv, FunctionEnvMut, Store, Table, Value, js::AsJs,
+};
 
 #[cfg(all(target_arch = "wasm32", feature = "js"))]
 use std::future::Future;
 #[cfg(all(target_arch = "wasm32", feature = "js"))]
-use wasmer::{AsyncEnv, WeakSharedStore};
+use wasmer_engine::{AsyncEnv, WeakSharedStore};
 
 use crate::{NapiEnv, snapi::SnapiEnv};
 
@@ -19,7 +21,10 @@ type RawFunctionEnvMut = FunctionEnvMut<'static, NapiEnv>;
 /// and retries them from the next synchronous guest checkpoint.
 pub(crate) const CALLBACK_DEFERRED: u32 = u32::MAX;
 
-pub(crate) fn guest_memory_buffer(store: impl AsStoreRef, memory: &wasmer::Memory) -> JsValue {
+pub(crate) fn guest_memory_buffer(
+    store: impl AsStoreRef,
+    memory: &wasmer_engine::Memory,
+) -> JsValue {
     memory
         .as_jsvalue(&store)
         .unchecked_into::<js_sys::WebAssembly::Memory>()
@@ -706,15 +711,17 @@ mod tests {
     fn guest_buffer_views_follow_memory_growth() {
         for shared in [false, true] {
             let mut store = Store::default();
-            let memory =
-                wasmer::Memory::new(&mut store, wasmer::MemoryType::new(1, Some(2), shared))
-                    .unwrap();
+            let memory = wasmer_engine::Memory::new(
+                &mut store,
+                wasmer_engine::MemoryType::new(1, Some(2), shared),
+            )
+            .unwrap();
             let initial = guest_memory_buffer(store.as_store_ref(), &memory);
             js_sys::Uint8Array::new(&initial).set_index(0, 42);
             memory.grow(&mut store, 1).unwrap();
             let current =
                 js_sys::Uint8Array::new(&guest_memory_buffer(store.as_store_ref(), &memory));
-            assert_eq!(current.length(), 2 * wasmer::WASM_PAGE_SIZE as u32);
+            assert_eq!(current.length(), 2 * wasmer_engine::WASM_PAGE_SIZE as u32);
             assert_eq!(current.get_index(0), 42);
         }
     }

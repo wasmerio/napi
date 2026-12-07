@@ -69,8 +69,8 @@ use std::sync::{
 };
 
 use offset_allocator::{Allocation, Allocator as OffsetAllocator};
-use wasmer::sys::NativeEngineExt;
-use wasmer::{AsStoreMut, AsStoreRef, FunctionEnv, Memory, MemoryStyle, Pages, StoreMut};
+use wasmer_engine::sys::NativeEngineExt;
+use wasmer_engine::{AsStoreMut, AsStoreRef, FunctionEnv, Memory, MemoryStyle, Pages, StoreMut};
 
 use crate::NapiEnv;
 use crate::budget::{Pool, ResourceBudget};
@@ -80,7 +80,7 @@ use crate::budget::{Pool, ResourceBudget};
 /// this factor). 16 covers V8 backing-store alignment and every bridge use.
 const UNIT: u32 = 16;
 
-const WASM_PAGE: u32 = wasmer::WASM_PAGE_SIZE as u32;
+const WASM_PAGE: u32 = wasmer_engine::WASM_PAGE_SIZE as u32;
 
 /// Minimum bytes claimed per grow, to amortize grow calls and chunk overhead.
 const MIN_CHUNK_BYTES: u32 = 1024 * 1024;
@@ -220,7 +220,7 @@ impl GuestHeap {
     /// that starts. The first env to reach a shared memory sets it.
     pub(crate) fn get_or_create(
         store: &mut StoreMut<'_>,
-        memory: &wasmer::Memory,
+        memory: &wasmer_engine::Memory,
         budget: Arc<ResourceBudget>,
         limit: Option<u64>,
     ) -> Option<Arc<Self>> {
@@ -271,7 +271,7 @@ impl GuestHeap {
     /// [`GuestHeap::get_or_create`] so envs sharing a memory share the heap.
     pub(crate) fn new(
         store: &mut StoreMut<'_>,
-        memory: &wasmer::Memory,
+        memory: &wasmer_engine::Memory,
         budget: Arc<ResourceBudget>,
         limit: Option<u64>,
     ) -> Option<Arc<Self>> {
@@ -845,12 +845,12 @@ pub extern "C" fn napi_host_guest_heap_buffer_finalize(_data: *mut c_void, hint:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wasmer::{AsStoreMut, Memory, MemoryType, Store};
+    use wasmer_engine::{AsStoreMut, Memory, MemoryType, Store};
 
     fn shared_heap(
         store: &mut Store,
         budget: Arc<ResourceBudget>,
-    ) -> (wasmer::Memory, Arc<GuestHeap>) {
+    ) -> (wasmer_engine::Memory, Arc<GuestHeap>) {
         let ty = MemoryType::new(Pages(64), Some(Pages(2048)), true);
         let memory = Memory::new(&mut *store, ty).expect("create shared memory");
         let heap = {
@@ -1098,7 +1098,7 @@ mod tests {
     #[test]
     fn allocator_hook_grows_only_under_an_import_of_its_guest() {
         use crate::guest::import::{Cx, import};
-        use wasmer::{Function, Instance, Module, imports};
+        use wasmer_engine::{Function, Instance, Module, imports};
 
         /// Calls `import` as a guest would and returns what it returned.
         fn run(store: &mut Store, import: Function) -> i32 {
