@@ -19,7 +19,7 @@
 
 use std::sync::Arc;
 
-use wasmer::{
+use wasmer_engine::{
     AsStoreMut, AsyncEnv, Deferred, FromToNativeWasmType, Function, FunctionEnv, FunctionEnvMut,
     IntoResult, WasmTypeList,
 };

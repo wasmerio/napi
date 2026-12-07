@@ -2,7 +2,7 @@
 #![cfg(all(target_arch = "wasm32", feature = "js"))]
 
 use wasm_bindgen_test::wasm_bindgen_test;
-use wasmer::{AsStoreMut, Instance, Module, Store, TypedFunction};
+use wasmer_engine::{AsStoreMut, Instance, Module, Store, TypedFunction};
 use wasmer_napi::NapiCtx;
 
 #[wasm_bindgen_test]

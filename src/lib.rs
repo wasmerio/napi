@@ -245,7 +245,7 @@ impl NapiWasmerExtensionVersion {
 }
 
 pub fn module_needs_napi(
-    module: &wasmer::Module,
+    module: &wasmer_engine::Module,
 ) -> (Option<NapiVersion>, Option<NapiWasmerExtensionVersion>) {
     NapiCtx::module_needs_napi(module)
 }

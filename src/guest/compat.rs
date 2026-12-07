@@ -205,7 +205,7 @@ pub(crate) fn make_context(
 mod tests {
     use std::sync::Arc;
 
-    use wasmer::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
+    use wasmer_engine::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
 
     use super::*;
     use crate::budget::ResourceBudget;

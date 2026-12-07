@@ -7,10 +7,10 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncReadExt};
-#[cfg(feature = "cli-llvm")]
-use wasmer::sys::LLVM;
-use wasmer::sys::{CompilerConfig, Cranelift, EngineBuilder, Features, Target};
 use wasmer_c_api_imports_extension::WasmCapiExtension;
+#[cfg(feature = "cli-llvm")]
+use wasmer_engine::sys::LLVM;
+use wasmer_engine::sys::{CompilerConfig, Cranelift, EngineBuilder, Features, Target};
 use wasmer_sdk::{
     CacheConfig, Command, EngineFactory, MountMode, NetworkPolicy, RegistryConfig, Sandbox, Stdio,
     Wasmer, WasmerConfig,
@@ -64,7 +64,7 @@ impl CliCompiler {
     /// compiler supports besides: the SDK does not validate a module to learn
     /// its features. The sandbox gives each command a copy of it that charges
     /// guest memory to the command's N-API budget ([`NapiExtension::for_command`]).
-    fn engine(self, features: &Features) -> wasmer::Engine {
+    fn engine(self, features: &Features) -> wasmer_engine::Engine {
         match self {
             Self::Cranelift => engine_with(Cranelift::default(), features),
             #[cfg(feature = "cli-llvm")]
@@ -74,7 +74,10 @@ impl CliCompiler {
 }
 
 /// An engine of `config` with `features` and every feature `config` supports.
-fn engine_with(config: impl CompilerConfig + 'static, features: &Features) -> wasmer::Engine {
+fn engine_with(
+    config: impl CompilerConfig + 'static,
+    features: &Features,
+) -> wasmer_engine::Engine {
     let mut enabled = config.supported_features_for_target(&Target::default());
     enabled.extend(features);
     EngineBuilder::new(config)
@@ -203,7 +206,7 @@ impl Guest<'_> {
     fn command(&self, sandbox: &Sandbox) -> Result<Command> {
         let wasm = std::fs::read(self.wasm_path)
             .with_context(|| format!("failed to read wasm file at {}", self.wasm_path.display()))?;
-        let wasm = wasmer::wat2wasm(&wasm).context("failed to parse wasm module")?;
+        let wasm = wasmer_engine::wat2wasm(&wasm).context("failed to parse wasm module")?;
         let mut command = sandbox.command_wasm(self.program_name, wasm.into_owned());
         command.args(self.args.iter().cloned());
         for (key, value) in self.envs {

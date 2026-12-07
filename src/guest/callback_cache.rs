@@ -1,7 +1,7 @@
 //! Validated native callback dispatch, with generic compatibility fallback.
 use std::collections::HashMap;
 
-use wasmer::{AsStoreRef, AsyncCallStore, Function, RuntimeError, TypedFunction, Value};
+use wasmer_engine::{AsStoreRef, AsyncCallStore, Function, RuntimeError, TypedFunction, Value};
 
 use super::drive::run_to_completion;
 
@@ -134,7 +134,7 @@ fn result(values: &[Value]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::{CachedGuestCallback, GuestCallbacks, RECENT};
-    use wasmer::{
+    use wasmer_engine::{
         AsStoreMut, AsyncEnv, Function, FunctionEnv, Instance, Module, RuntimeError, Store, imports,
     };
 

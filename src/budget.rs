@@ -15,7 +15,7 @@
 //!
 //! The guest's linear memory is *imported* (host-created). wasmer's public API
 //! does not let an embedder inject a custom [`LinearMemory`] into a
-//! [`wasmer::Memory`] directly (the backend `VMMemory` enum is private), so the
+//! [`wasmer_engine::Memory`] directly (the backend `VMMemory` enum is private), so the
 //! charge is installed one level down, via custom [`Tunables`]: a
 //! [`BudgetedTunables`] wraps [`BaseTunables`] and returns every host memory
 //! wrapped in a [`BudgetedMemory`]. Installing those tunables on the engine
@@ -37,14 +37,14 @@ use std::sync::{
 use std::time::Duration;
 
 #[cfg(not(target_arch = "wasm32"))]
-use wasmer::sys::vm::{
+use wasmer_engine::sys::vm::{
     ExpectedValue, LinearMemory, MemoryError, ThreadConditions, VMMemory, VMMemoryDefinition,
     VMSharedMemory, VMTable, VMTableDefinition, Waiter, WaiterError,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use wasmer::sys::{BaseTunables, Tunables};
+use wasmer_engine::sys::{BaseTunables, Tunables};
 #[cfg(not(target_arch = "wasm32"))]
-use wasmer::{MemoryStyle, MemoryType, Pages, TableStyle, TableType, WASM_PAGE_SIZE};
+use wasmer_engine::{MemoryStyle, MemoryType, Pages, TableStyle, TableType, WASM_PAGE_SIZE};
 
 /// Sentinel meaning "no memory limit". A budget built with this total tracks
 /// charges for observability but never denies one.
@@ -1441,8 +1441,8 @@ pub fn budgeted_tunables(budget: Arc<ResourceBudget>) -> BudgetedTunables<BaseTu
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use wasmer::sys::{Cranelift, EngineBuilder};
-    use wasmer::{Memory, MemoryType, Pages, Store, WASM_PAGE_SIZE};
+    use wasmer_engine::sys::{Cranelift, EngineBuilder};
+    use wasmer_engine::{Memory, MemoryType, Pages, Store, WASM_PAGE_SIZE};
 
     const PAGE: u64 = WASM_PAGE_SIZE as u64;
 
