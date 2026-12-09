@@ -2152,6 +2152,11 @@ fn host_js_source_for_shape(
 
 impl HostJsEnv {
     fn new() -> Self {
+        // This thread's event loop now calls into its guests, so they must
+        // not suspend where they hold what such a call needs (a lock, a half
+        // built structure): only for waits on this loop, where JavaScript is
+        // expected to run.
+        wasmer_engine::js::block_unless_waiting_on_this_thread();
         Self {
             agent: Box::new(HostJsAgent::new()),
             global_context: wasmer_napi_create_global_context(),
