@@ -74,6 +74,98 @@ test('a native realm serves one environment and no secondary contexts', () => {
   assert.throws(() => api.wasmer_napi_compile_module(scope, 'export default 42;', ''), /module/);
 });
 
+test('a createRealm hook makes frame realms, which run their own scripts', () => {
+  const frames = [];
+  const { api, context } = load(true, {
+    createRealm() {
+      const global = vm.createContext({ frame: frames.length });
+      const frame = {
+        global,
+        scripts: [],
+        evaluate(source, filename, lineOffset, columnOffset) {
+          frame.scripts.push({ source, filename, lineOffset, columnOffset });
+          return vm.runInContext(source, global, { filename });
+        },
+        binding(source) { return vm.runInContext(source, global); },
+        compileFunction(params, source, extensions) {
+          frame.compiled = { params, source, extensions };
+          return vm.compileFunction(source, params, { parsingContext: global, contextExtensions: extensions });
+        },
+      };
+      frames.push(frame);
+      return frame;
+    },
+  });
+  const root = api.wasmer_napi_create_global_context();
+  const registry = api.wasmer_napi_create_realm_registry();
+  // Never over a sandbox: the embedder makes the global.
+  assert.throws(() => api.wasmer_napi_create_realm_context(registry, {}), /Secondary contexts/);
+  const key = api.wasmer_napi_create_realm_context(registry, null);
+  assert.equal(frames.length, 1);
+  assert.equal(key, frames[0].global);
+  const realm = api.wasmer_napi_realm_context(registry, key);
+  assert.equal(api.wasmer_napi_realm_global(realm), key);
+
+  assert.equal(api.wasmer_napi_context_run_script(realm, 'var inFrame = frame + 1; inFrame', 'frame.js', 3, 1), 1);
+  assert.deepEqual(frames[0].scripts, [{ source: 'var inFrame = frame + 1; inFrame', filename: 'frame.js', lineOffset: 3, columnOffset: 1 }]);
+  assert.equal(api.wasmer_napi_context_eval(realm, 'inFrame * 2'), 2);
+  assert.equal(vm.runInContext('typeof inFrame', context), 'undefined');
+
+  const handler = api.wasmer_napi_compile_function(key, [{ extra: 5 }], ['event'], '#!x\nreturn event + extra + inFrame', 'handler.js');
+  assert.deepEqual([...frames[0].compiled.params], ['event']);
+  assert.equal(frames[0].compiled.source, '//x\nreturn event + extra + inFrame');
+  assert.equal(handler(10), 16);
+
+  // A function made in the frame realm is called with that realm, also
+  // through the bridge's three-argument invokeCallback.
+  const seen = [];
+  const fn = api.wasmer_napi_make_callback(root, (self, args, newTarget, inRealm) => {
+    seen.push(inRealm);
+    return args[0];
+  }, realm);
+  assert.equal(fn(7), 7);
+  assert.equal(seen[0], realm);
+
+  // A second realm is another frame; a malformed frame, or one over the
+  // Worker's own global, is refused.
+  assert.notEqual(api.wasmer_napi_create_realm_context(registry, null), key);
+  const refused = (createRealm, pattern) => {
+    const loaded = load(true, { createRealm: () => createRealm(loaded.context) });
+    loaded.api.wasmer_napi_create_global_context();
+    assert.throws(() => loaded.api.wasmer_napi_create_realm_context(loaded.api.wasmer_napi_create_realm_registry(), null),
+      pattern);
+  };
+  refused(() => ({ global: {}, evaluate() {} }), /Invalid native Worker realm frame: binding/);
+  refused(context => ({ global: vm.runInContext('globalThis', context), evaluate() {}, binding() {}, compileFunction() {} }),
+    /its own global/);
+});
+
+test('a frame realm\'s callbacks keep their realm through invokeCallback', () => {
+  const calls = [];
+  const { api } = load(true, {
+    createRealm() {
+      const global = vm.createContext({});
+      return { global, evaluate() {}, binding() {}, compileFunction() {} };
+    },
+    invokeCallback(dispatch, self, args, newTarget) {
+      calls.push(args.length);
+      return dispatch(self, args, newTarget);
+    },
+  });
+  const root = api.wasmer_napi_create_global_context();
+  const registry = api.wasmer_napi_create_realm_registry();
+  const realm = api.wasmer_napi_realm_context(registry, api.wasmer_napi_create_realm_context(registry, null));
+  const seen = [];
+  const inFrame = api.wasmer_napi_make_callback(root, (...dispatched) => { seen.push(dispatched[3]); }, realm);
+  const inRoot = api.wasmer_napi_make_callback(root, (...dispatched) => { seen.push(dispatched.length); }, undefined);
+  inFrame(1, 2);
+  inRoot();
+  assert.deepEqual(calls, [2, 0]);
+  assert.equal(seen[0], realm);
+  // The env's own functions keep the bridge's three-argument contract.
+  assert.equal(seen[1], 3);
+});
+
 test('a native realm brackets callbacks, routes checkpoints and is never recycled', async () => {
   const { api, calls } = load(true);
   const root = api.wasmer_napi_create_global_context();

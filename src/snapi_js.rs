@@ -379,6 +379,15 @@ export function wasmer_napi_console_error(message) {
 //   checkpoint(allowHostTasks, hasRunnableWork) (optional): runs an event loop
 //     turn; returns a Promise. Without it, the default checkpoint runs. A
 //     failure is logged, and the guest sees a failure status.
+//   createRealm() (optional): makes another realm in this Worker for
+//     unofficial_napi_create_realm (an embedder's document frame, say). It
+//     returns {global, evaluate(source, filename, lineOffset, columnOffset),
+//     binding(source), compileFunction(params, source, contextExtensions)}:
+//     its global object, its classic script run (whose completion value is
+//     the result), its napi_run_script and its compile-function. The realm
+//     shares this Worker's intrinsics; keeping its globals apart, and
+//     releasing it, are the embedder's. Without the hook no other realm is
+//     made.
 // It is never enabled implicitly, and the realm serves one environment only.
 const wasmerNapiNativeRealm = (() => {
   const bridge = globalThis.__wasmerNapiNativeRealm;
@@ -403,8 +412,14 @@ const wasmerNapiNativeRealm = (() => {
     invokeCallback: typeof bridge.invokeCallback === 'function' ? bridge.invokeCallback.bind(bridge) : undefined,
     release: typeof bridge.release === 'function' ? bridge.release.bind(bridge) : undefined,
     checkpoint: typeof bridge.checkpoint === 'function' ? bridge.checkpoint.bind(bridge) : undefined,
+    createRealm: typeof bridge.createRealm === 'function' ? bridge.createRealm.bind(bridge) : undefined,
   };
 })();
+// The embedder's realms (createRealm), by their global.
+const wasmerNapiNativeFrames = new WeakMap();
+export function wasmer_napi_native_realm_makes_realms() {
+  return wasmerNapiNativeRealm?.createRealm !== undefined;
+}
 // Never recycle this realm after environment release: unmodified global
 // lexical declarations and intrinsic mutations belong to its first document.
 let wasmerNapiNativeRealmClaimed = false;
@@ -804,14 +819,17 @@ export function wasmer_napi_make_callback(context, dispatch, realm) {
     const dispatch = callbacks.dispatches?.[index];
     // new.target lets napi_get_new_target tell construction from a call.
     if (!nativeRealm || dispatch === undefined) return dispatch?.(this, args, new.target, realm);
-    // A native Worker realm makes no other realms, so `realm` is undefined
-    // here and dispatch keeps the bridge's three-argument contract.
+    // The bridge's invokeCallback calls with three arguments; a function of
+    // a realm its embedder made (createRealm) passes that realm on itself.
+    const call = realm === undefined
+      ? dispatch
+      : (self, callArgs, newTarget) => dispatch(self, callArgs, newTarget, realm);
     const invoke = wasmerNapiNativeRealm.invokeCallback;
     wasmerNapiNativeRealm.enterCallback();
     try {
       return invoke === undefined
-        ? dispatch(this, args, new.target)
-        : invoke(dispatch, this, args, new.target);
+        ? call(this, args, new.target)
+        : invoke(call, this, args, new.target);
     } finally {
       wasmerNapiNativeRealm.leaveCallback();
     }
@@ -907,6 +925,11 @@ export function wasmer_napi_native_realm_leave() {
     console.error('Native Worker realm leaveCallback failed', error);
   }
 }
+// A realm the embedder made (createRealm) in a native Worker realm.
+function wasmerNapiNativeFrame(scope) {
+  const isObject = (typeof scope === 'object' && scope !== null) || typeof scope === 'function';
+  return isObject ? wasmerNapiLazyGet(wasmerNapiNativeFrames, scope) : undefined;
+}
 function wasmerNapiRequireNativeRoot(sandbox) {
   if (sandbox != null && sandbox !== wasmerNapiNativeRealm.global) {
     throw new TypeError('Secondary contexts are unsupported in a native Worker realm');
@@ -915,6 +938,9 @@ function wasmerNapiRequireNativeRoot(sandbox) {
 // Runs a classic script in `context` (unofficial_napi_run_script). The native
 // Worker realm keeps the script's filename and offsets.
 export function wasmer_napi_context_run_script(context, source, filename, lineOffset, columnOffset) {
+  if (context.nativeFrame !== undefined) {
+    return context.nativeFrame.evaluate(source, filename, lineOffset, columnOffset);
+  }
   if (context.nativeRealm) {
     return wasmerNapiNativeRealm.evaluate(source, filename, lineOffset, columnOffset);
   }
@@ -930,10 +956,36 @@ export function wasmer_napi_create_realm_registry() {
 // to `sandbox` first, as with vm.createContext(sandbox), and returns its key:
 // the sandbox, or the realm's global. A key keeps the first realm made for it.
 export function wasmer_napi_create_realm_context(registry, sandbox) {
-  // A native Worker realm serves one env and makes no other realms.
+  // A native Worker realm makes other realms only through its embedder, and
+  // never over a sandbox.
   if (wasmerNapiNativeRealm !== undefined) {
-    throw new TypeError(
-      'Secondary contexts are unsupported in a native Worker realm; start a fresh Worker');
+    if (wasmerNapiNativeRealm.createRealm === undefined || sandbox != null) {
+      throw new TypeError(
+        'Secondary contexts are unsupported in a native Worker realm; start a fresh Worker');
+    }
+    const frame = wasmerNapiNativeRealm.createRealm();
+    const global = frame?.global;
+    if ((typeof global !== 'object' || global === null) && typeof global !== 'function') {
+      throw new TypeError('The native Worker realm made a realm without a global');
+    }
+    if (global === wasmerNapiNativeRealm.global) {
+      throw new TypeError('The native Worker realm made a realm with its own global');
+    }
+    for (const name of ['evaluate', 'binding', 'compileFunction']) {
+      if (typeof frame[name] !== 'function') {
+        throw new TypeError(`Invalid native Worker realm frame: ${name}`);
+      }
+    }
+    // A global already registered keeps its realm.
+    if (registry.has(global)) return global;
+    registry.set(global, {
+      nativeFrame: frame,
+      scopeTarget: global,
+      scope: global,
+      callbacks: {dispatches: []},
+    });
+    wasmerNapiLazySet(wasmerNapiNativeFrames, global, frame);
+    return global;
   }
   const base = wasmer_napi_create_global_context();
   let context = base;
@@ -968,6 +1020,7 @@ export function wasmer_napi_realm_global(context) {
 // hooks cannot reach the worker global; a sandbox realm resolves identifiers
 // on its sandbox first.
 export function wasmer_napi_context_eval(context, source) {
+  if (context.nativeFrame !== undefined) return context.nativeFrame.binding(source);
   if (context.nativeRealm) return wasmerNapiNativeRealm.binding(source);
   const scope = context.scope;
   return Function('scope', 'source',
@@ -1023,6 +1076,11 @@ function wasmerNapiLowerDynamicImports(params, source, filename) {
   return source;
 }
 export function wasmer_napi_compile_function(scope, contextExtensions, params, source, filename) {
+  const frame = wasmerNapiNativeFrame(scope);
+  if (frame !== undefined) {
+    if (source.startsWith('#!')) source = '//' + source.slice(2);
+    return frame.compileFunction(Array.from(params, String), source, Array.from(contextExtensions ?? []));
+  }
   if (wasmerNapiNativeRealm !== undefined) {
     wasmerNapiRequireNativeRoot(scope);
     if (Array.from(contextExtensions ?? []).length !== 0) {
@@ -1757,6 +1815,7 @@ extern "C" {
     fn wasmer_napi_console_error(message: &str);
     fn wasmer_napi_can_create_global_context() -> bool;
     fn wasmer_napi_has_native_realm() -> bool;
+    fn wasmer_napi_native_realm_makes_realms() -> bool;
     fn wasmer_napi_native_realm_enter();
     fn wasmer_napi_native_realm_leave();
     fn wasmer_napi_create_global_context() -> JsValue;
@@ -5540,7 +5599,9 @@ pub unsafe extern "C" fn snapi_bridge_unofficial_create_realm(
     if realm_out.is_null() {
         return NAPI_INVALID_ARG;
     }
-    if has_native_realm() {
+    // A native Worker realm makes other realms only through its embedder
+    // (createRealm), and never over a sandbox.
+    if has_native_realm() && (sandbox_id != 0 || !wasmer_napi_native_realm_makes_realms()) {
         state.last_exception = Some(
             TypeError::new(
                 "Secondary contexts are unsupported in a native Worker realm; start a fresh Worker",
