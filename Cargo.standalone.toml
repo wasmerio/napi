@@ -105,3 +105,17 @@ required-features = ["cli"]
 # Keep this manifest independent when cargo-standalone.sh materializes it in a
 # temporary directory below a larger checkout that also has a Cargo workspace.
 [workspace]
+
+# Until wasmerio/wasmer-engine#159 is merged: the engine with
+# js::block_async_imports() and js::waits_on_this_thread(), and its sibling
+# crates with it, which wasmer-next names directly. Drop this section and
+# move the lock to the engine's main then.
+[patch."https://github.com/wasmerio/wasmer-runtime"]
+wasmer-engine = { git = "https://github.com/wasmerio/wasmer-engine", branch = "nauta/js-blocking-async-imports" }
+wasmer-types = { git = "https://github.com/wasmerio/wasmer-engine", branch = "nauta/js-blocking-async-imports" }
+wasmer-vm = { git = "https://github.com/wasmerio/wasmer-engine", branch = "nauta/js-blocking-async-imports" }
+wasmer-derive = { git = "https://github.com/wasmerio/wasmer-engine", branch = "nauta/js-blocking-async-imports" }
+wasmer-compiler = { git = "https://github.com/wasmerio/wasmer-engine", branch = "nauta/js-blocking-async-imports" }
+wasmer-compiler-cranelift = { git = "https://github.com/wasmerio/wasmer-engine", branch = "nauta/js-blocking-async-imports" }
+wasmer-compiler-llvm = { git = "https://github.com/wasmerio/wasmer-engine", branch = "nauta/js-blocking-async-imports" }
+wasmer-c-api-imports = { git = "https://github.com/wasmerio/wasmer-engine", branch = "nauta/js-blocking-async-imports" }
