@@ -1903,6 +1903,9 @@ pub(crate) async fn event_loop_checkpoint(
     allow_host_tasks: bool,
     has_runnable_work: bool,
 ) -> Result<JsValue, JsValue> {
+    // The host settles it on this Worker's event loop: a guest that cannot
+    // suspend must not block the Worker for it.
+    wasmer_engine::js::waits_on_this_thread();
     JsFuture::from(wasmer_napi_event_loop_checkpoint(
         allow_host_tasks,
         has_runnable_work,
@@ -1911,6 +1914,8 @@ pub(crate) async fn event_loop_checkpoint(
 }
 
 pub(crate) async fn wait_for_message(handle: u32) -> Result<JsValue, JsValue> {
+    // As above.
+    wasmer_engine::js::waits_on_this_thread();
     JsFuture::from(wasmer_napi_wait_for_message(handle)).await
 }
 
