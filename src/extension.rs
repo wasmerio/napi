@@ -178,6 +178,11 @@ impl InstanceExtension for NapiExtension {
         if !state.has_session() {
             return Ok(None);
         }
+        // The Worker's event loop calls into the guest, and JavaScript calls
+        // it synchronously, where it cannot suspend. Its async imports block
+        // instead, but for the waits on that loop, which suspend.
+        #[cfg(all(target_arch = "wasm32", feature = "js"))]
+        wasmer_engine::js::block_async_imports(&mut *store, true);
         Ok(Some(Box::new(Attachment {
             hooks: self.hooks.clone(),
             state,

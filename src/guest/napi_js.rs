@@ -761,7 +761,11 @@ fn event_loop_checkpoint_import(
     store: &mut impl AsStoreMut,
     fe: &FunctionEnv<NapiEnv>,
 ) -> Function {
-    Function::new_typed_async(store, fe, guest_unofficial_napi_event_loop_checkpoint)
+    let function = Function::new_typed_async(store, fe, guest_unofficial_napi_event_loop_checkpoint);
+    // It runs this Worker's event loop: a guest that blocks on its other
+    // async imports still suspends for it.
+    wasmer_engine::js::waits_on_this_thread(&function);
+    function
 }
 
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
@@ -1181,7 +1185,10 @@ fn guest_unofficial_napi_message_take_sync(
 
 #[cfg(all(target_arch = "wasm32", feature = "js"))]
 fn message_take_import(store: &mut impl AsStoreMut, fe: &FunctionEnv<NapiEnv>) -> Function {
-    Function::new_typed_async(store, fe, guest_unofficial_napi_message_take_async)
+    let function = Function::new_typed_async(store, fe, guest_unofficial_napi_message_take_async);
+    // It waits for a message this Worker's event loop delivers.
+    wasmer_engine::js::waits_on_this_thread(&function);
+    function
 }
 
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
