@@ -713,7 +713,7 @@ mod tests {
             let mut store = Store::default();
             let memory = wasmer_engine::Memory::new(
                 &mut store,
-                wasmer_engine::MemoryType::new(1, Some(2), shared),
+                wasmer_engine::MemoryType::new(1, Some(2), shared).unwrap(),
             )
             .unwrap();
             let initial = guest_memory_buffer(store.as_store_ref(), &memory);

@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn deprecated_imports_store_only_their_results() {
         let mut store = Store::default();
-        let memory = Memory::new(&mut store, MemoryType::new(1, None, false)).unwrap();
+        let memory = Memory::new(&mut store, MemoryType::new(1, None, false).unwrap()).unwrap();
         let mut napi_env = crate::env::NapiEnv::new(
             ResourceBudget::unlimited(),
             None,

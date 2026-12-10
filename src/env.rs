@@ -1103,7 +1103,7 @@ mod tests {
     #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
     #[test]
     fn the_first_env_builds_the_one_heap_of_a_shared_memory() {
-        use wasmer_engine::{FunctionEnv, MemoryType, Pages, Store};
+        use wasmer_engine::{FunctionEnv, MemoryType, Store};
 
         const PAGE: u64 = wasmer_engine::WASM_PAGE_SIZE as u64;
         let budget = ResourceBudget::unlimited();
@@ -1119,11 +1119,8 @@ mod tests {
         };
         let mut store_a = Store::default();
         let mut store_b = Store::new(store_a.engine().clone());
-        let memory_a = Memory::new(
-            &mut store_a,
-            MemoryType::new(Pages(2), Some(Pages(2048)), true),
-        )
-        .unwrap();
+        let memory_a =
+            Memory::new(&mut store_a, MemoryType::new(2, Some(2048), true).unwrap()).unwrap();
         let memory_b = memory_a.share_in_store(&store_a, &mut store_b).unwrap();
         let env_a = FunctionEnv::new(&mut store_a, env_on(memory_a.clone()));
         let env_b = FunctionEnv::new(&mut store_b, env_on(memory_b));

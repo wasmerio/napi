@@ -10243,7 +10243,7 @@ mod tests {
     fn guest_trusted_script_imports_report_unsupported_and_validate_outputs() {
         use wasmer_engine::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
         let mut store = Store::default();
-        let memory = Memory::new(&mut store, MemoryType::new(1, None, false)).unwrap();
+        let memory = Memory::new(&mut store, MemoryType::new(1, None, false).unwrap()).unwrap();
         let env = new_env();
         let mut napi_env = crate::env::NapiEnv::new(
             crate::budget::ResourceBudget::unlimited(),
@@ -10346,7 +10346,7 @@ mod tests {
         const OTHER_TOKEN: u32 = 72;
         const GLOBAL: u32 = 80;
         let mut store = Store::default();
-        let memory = Memory::new(&mut store, MemoryType::new(1, None, false)).unwrap();
+        let memory = Memory::new(&mut store, MemoryType::new(1, None, false).unwrap()).unwrap();
         let env = new_env();
         let mut napi_env = crate::env::NapiEnv::new(
             crate::budget::ResourceBudget::unlimited(),
@@ -10477,7 +10477,7 @@ mod tests {
         const SOURCE: u32 = 16;
         const RESULT: u32 = 32;
         let mut store = Store::default();
-        let memory = Memory::new(&mut store, MemoryType::new(1, None, false)).unwrap();
+        let memory = Memory::new(&mut store, MemoryType::new(1, None, false).unwrap()).unwrap();
         let env = new_env();
         let mut napi_env = crate::env::NapiEnv::new(
             crate::budget::ResourceBudget::unlimited(),

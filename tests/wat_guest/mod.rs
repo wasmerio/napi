@@ -12,8 +12,8 @@
 use std::sync::mpsc::Sender;
 
 use wasmer_engine::{
-    AsStoreMut, Engine, Function, Imports, Instance, Memory, MemoryType, Module, Pages,
-    RuntimeError, SharedMemory, Store, TypedFunction, WasmTypeList,
+    AsStoreMut, Engine, Function, Imports, Instance, Memory, MemoryType, Module, RuntimeError,
+    SharedMemory, Store, TypedFunction, WasmTypeList,
 };
 use wasmer_napi::NapiCtx;
 
@@ -437,7 +437,7 @@ impl Guest {
         if let Some(shared) = shared {
             let memory = match shared {
                 Some(memory) => memory.attach(&mut store),
-                None => Memory::new(&mut store, MemoryType::new(Pages(2), Some(Pages(64)), true))
+                None => Memory::new(&mut store, MemoryType::new(2, Some(64), true).unwrap())
                     .expect("failed to create the shared memory"),
             };
             imports.define("env", "memory", memory);
