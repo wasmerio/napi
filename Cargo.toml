@@ -1,6 +1,6 @@
 [package]
 name = "wasmer-napi"
-version = "0.705.0"
+version = "0.800.0-alpha.1"
 description = "NAPI library for Wasmer WebAssembly runtime"
 edition = "2024"
 license = "MIT"
@@ -47,14 +47,14 @@ wasmer-engine = { workspace = true, default-features = false }
 
 # These dependencies are ONLY needed for the standalone runner, which runs
 # guests on WASIX through the SDK.
-wasmer-sdk = { path = "../sdk/native", optional = true, default-features = false, features = [
+wasmer-sdk = { version = "=8.0.0-alpha.1", path = "../sdk/native", optional = true, default-features = false, features = [
   "sys",
   "wasix",
 ] }
-wasmer-c-api-imports-extension = { version = "=7.5.0", path = "../c-api-imports-extension", optional = true, default-features = false, features = [
+wasmer-c-api-imports-extension = { version = "=8.0.0-alpha.1", path = "../c-api-imports-extension", optional = true, default-features = false, features = [
   "sys",
 ] }
-wasmer-extension = { path = "../extension", optional = true }
+wasmer-extension = { version = "=8.0.0-alpha.1", path = "../extension", optional = true }
 tokio = { version = "1", optional = true }
 enum-iterator = "2.3.0"
 offset-allocator = "0.2.0"
