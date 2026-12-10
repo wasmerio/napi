@@ -50,14 +50,14 @@ wasmer-engine = { git = "https://github.com/wasmerio/wasmer-runtime", branch = "
 
 # These dependencies are ONLY needed for the standalone runner, which runs
 # guests on WASIX through the SDK.
-wasmer-sdk = { git = "https://github.com/wasmerio/wasmer-next", rev = "1e4e930d186ef99505a7d1127b34c6d5a6638387", optional = true, default-features = false, features = [
+wasmer-sdk = { git = "https://github.com/wasmerio/wasmer-next", rev = "95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6", optional = true, default-features = false, features = [
   "sys",
   "wasix",
 ] }
-wasmer-c-api-imports-extension = { git = "https://github.com/wasmerio/wasmer-next", rev = "1e4e930d186ef99505a7d1127b34c6d5a6638387", optional = true, default-features = false, features = [
+wasmer-c-api-imports-extension = { git = "https://github.com/wasmerio/wasmer-next", rev = "95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6", optional = true, default-features = false, features = [
   "sys",
 ] }
-wasmer-extension = { git = "https://github.com/wasmerio/wasmer-next", rev = "1e4e930d186ef99505a7d1127b34c6d5a6638387", optional = true }
+wasmer-extension = { git = "https://github.com/wasmerio/wasmer-next", rev = "95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6", optional = true }
 tokio = { version = "1", optional = true }
 enum-iterator = "2.3.0"
 offset-allocator = "0.2.0"
