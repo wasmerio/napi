@@ -851,7 +851,7 @@ fn message_memory(
 ) -> Option<crate::message::MessageMemory> {
     let (state, store) = env.data_and_store();
     let memory = state.memory.clone()?;
-    if !memory.ty(&store).shared {
+    if !memory.ty(&store).is_shared() {
         return Some(crate::message::MessageMemory::Owned {
             heap: std::sync::Arc::downgrade(&heap),
         });

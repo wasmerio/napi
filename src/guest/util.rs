@@ -671,9 +671,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
 
-    use wasmer_engine::{
-        AsStoreMut, FunctionEnv, FunctionEnvMut, Memory, MemoryType, Pages, Store,
-    };
+    use wasmer_engine::{AsStoreMut, FunctionEnv, FunctionEnvMut, Memory, MemoryType, Store};
 
     use super::{
         Cx, GUEST_NAME_INLINE, V8_MAX_STRING_BYTES, c_string_search_len, copy_from_guest,
@@ -808,7 +806,7 @@ mod tests {
     #[test]
     fn c_string_reads_stop_after_max_bytes() {
         let mut store = Store::default();
-        let ty = MemoryType::new(Pages(64), Some(Pages(2048)), false);
+        let ty = MemoryType::new(64, Some(2048), false).unwrap();
         let memory = Memory::new(&mut store, ty).expect("create owned memory");
         let heap = GuestHeap::new(
             &mut store.as_store_mut(),
@@ -905,7 +903,7 @@ mod tests {
     #[test]
     fn inline_names_are_short_names_only() {
         let mut store = Store::default();
-        let ty = MemoryType::new(Pages(64), Some(Pages(2048)), false);
+        let ty = MemoryType::new(64, Some(2048), false).unwrap();
         let memory = Memory::new(&mut store, ty).expect("create owned memory");
         let heap = GuestHeap::new(
             &mut store.as_store_mut(),
@@ -997,7 +995,7 @@ mod tests {
         use wasmer_engine::{Instance, Module, Value, imports};
 
         let mut store = Store::default();
-        let ty = MemoryType::new(Pages(64), Some(Pages(2048)), false);
+        let ty = MemoryType::new(64, Some(2048), false).unwrap();
         let memory = Memory::new(&mut store, ty).expect("create owned memory");
         let heap = GuestHeap::new(
             &mut store.as_store_mut(),

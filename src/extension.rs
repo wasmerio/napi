@@ -254,7 +254,7 @@ mod tests {
             EngineBuilder::new(Cranelift::default()).engine().into();
         change.apply(&mut engine).expect("a native engine");
         let mut store = Store::new(engine);
-        let pages = MemoryType::new(Pages(3), Some(Pages(3)), false);
+        let pages = MemoryType::new(3, Some(3), false).unwrap();
         let memory = wasmer_engine::Memory::new(&mut store, pages).expect("budgeted memory");
         assert_eq!(
             context.budget().snapshot().wasm_linear,
@@ -320,11 +320,9 @@ mod tests {
             )"#,
         )
         .expect("module compiles");
-        let memory = wasmer_engine::Memory::new(
-            &mut store,
-            MemoryType::new(Pages(1), Some(Pages(1)), false),
-        )
-        .expect("the runtime's memory can be created");
+        let memory =
+            wasmer_engine::Memory::new(&mut store, MemoryType::new(1, Some(1), false).unwrap())
+                .expect("the runtime's memory can be created");
         memory
             .view(&store)
             .write(32, &[1, 2, 3, 4])
