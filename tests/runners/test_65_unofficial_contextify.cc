@@ -19,6 +19,12 @@ napi_value Str(napi_env env, const char* value) {
   return out;
 }
 
+napi_value Str(napi_env env, const char* value, size_t length) {
+  napi_value out = nullptr;
+  if (napi_create_string_utf8(env, value, length, &out) != napi_ok) return nullptr;
+  return out;
+}
+
 napi_value Sym(napi_env env, const char* value) {
   napi_value desc = Str(env, value);
   if (desc == nullptr) return nullptr;
@@ -888,6 +894,26 @@ globalThis.Function = function Function() {
   int32_t answer = 0;
   ASSERT_EQ(napi_get_value_int32(s.env, fn_result, &answer), napi_ok);
   EXPECT_EQ(answer, 42);
+}
+
+TEST_F(Test65UnofficialContextify, BytecodeCompilePreservesEmbeddedNul) {
+  EnvScope s(runtime_.get());
+
+  constexpr char source[] = "export const value = `left\0right`;";
+  void* bytecode = nullptr;
+  ASSERT_EQ(unofficial_napi_bytecode_compile(s.env,
+                                             Str(s.env, source, sizeof(source) - 1),
+                                             Str(s.env, "embedded-nul.mjs"),
+                                             unofficial_napi_bytecode_shape_module,
+                                             nullptr,
+                                             nullptr,
+                                             0,
+                                             0,
+                                             &bytecode,
+                                             nullptr),
+            napi_ok);
+  ASSERT_NE(bytecode, nullptr);
+  EXPECT_EQ(unofficial_napi_bytecode_release(s.env, bytecode), napi_ok);
 }
 
 TEST_F(Test65UnofficialContextify, CompileFunctionAcceptsHashbangBody) {
