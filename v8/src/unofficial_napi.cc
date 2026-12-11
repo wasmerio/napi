@@ -958,6 +958,8 @@ napi_status ConfigureRuntimeLocked(const char* engine_flags,
                : napi_invalid_arg;
   }
 
+  // Process-wide V8 and cppgc reservations made here belong to no context.
+  EdgeV8PageAttributionPause page_attribution_pause;
   if (engine_flags_length > 0) {
     v8::V8::SetFlagsFromString(engine_flags,
                                static_cast<int>(engine_flags_length));
@@ -2737,6 +2739,9 @@ extern "C" napi_status NAPI_CDECL snapi_private_create_env(
     if (guest_heap != nullptr) napi_host_guest_heap_release(guest_heap);
     return status != napi_ok ? status : napi_generic_failure;
   }
+  // Isolate and context setup runs no guest code; its reservations are
+  // V8's own even though the context's lane is already bound.
+  EdgeV8PageAttributionPause page_attribution_pause;
 
   auto allocator = std::make_shared<TrackingArrayBufferAllocator>();
   if (!allocator) {

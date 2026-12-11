@@ -18,6 +18,8 @@ on:
       - "tests/foreground_task_waker.rs"
       - "tests/concurrent_*.rs"
       - "tests/guest_*.rs"
+      - "tests/v8_page_accounting.rs"
+      - "tests/v8_lane/**"
       - "tests/wat_guest/**"
       - "v8/**"
   pull_request:
@@ -35,6 +37,8 @@ on:
       - "tests/foreground_task_waker.rs"
       - "tests/concurrent_*.rs"
       - "tests/guest_*.rs"
+      - "tests/v8_page_accounting.rs"
+      - "tests/v8_lane/**"
       - "tests/wat_guest/**"
       - "v8/**"
   workflow_dispatch:
@@ -109,3 +113,6 @@ jobs:
       # context, never abort the process.
       - name: Test heap limits
         run: ./cargo-standalone.sh test --locked --test v8_heap_limit
+
+      - name: Test V8 page accounting
+        run: ./cargo-standalone.sh test --locked --test v8_page_accounting
