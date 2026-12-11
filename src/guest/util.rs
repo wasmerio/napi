@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use wasmer::{AsStoreMut, FunctionEnvMut};
+use wasmer_engine::{AsStoreMut, FunctionEnvMut};
 
 use super::import::Cx;
 use crate::{
@@ -671,7 +671,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
 
-    use wasmer::{AsStoreMut, FunctionEnv, FunctionEnvMut, Memory, MemoryType, Pages, Store};
+    use wasmer_engine::{AsStoreMut, FunctionEnv, FunctionEnvMut, Memory, MemoryType, Store};
 
     use super::{
         Cx, GUEST_NAME_INLINE, V8_MAX_STRING_BYTES, c_string_search_len, copy_from_guest,
@@ -806,7 +806,7 @@ mod tests {
     #[test]
     fn c_string_reads_stop_after_max_bytes() {
         let mut store = Store::default();
-        let ty = MemoryType::new(Pages(64), Some(Pages(2048)), false);
+        let ty = MemoryType::new(64, Some(2048), false).unwrap();
         let memory = Memory::new(&mut store, ty).expect("create owned memory");
         let heap = GuestHeap::new(
             &mut store.as_store_mut(),
@@ -903,7 +903,7 @@ mod tests {
     #[test]
     fn inline_names_are_short_names_only() {
         let mut store = Store::default();
-        let ty = MemoryType::new(Pages(64), Some(Pages(2048)), false);
+        let ty = MemoryType::new(64, Some(2048), false).unwrap();
         let memory = Memory::new(&mut store, ty).expect("create owned memory");
         let heap = GuestHeap::new(
             &mut store.as_store_mut(),
@@ -992,10 +992,10 @@ mod tests {
     #[test]
     fn a_handler_reaches_guest_memory_the_heap_has_and_has_not_seen() {
         use super::super::import::import;
-        use wasmer::{Instance, Module, Value, imports};
+        use wasmer_engine::{Instance, Module, Value, imports};
 
         let mut store = Store::default();
-        let ty = MemoryType::new(Pages(64), Some(Pages(2048)), false);
+        let ty = MemoryType::new(64, Some(2048), false).unwrap();
         let memory = Memory::new(&mut store, ty).expect("create owned memory");
         let heap = GuestHeap::new(
             &mut store.as_store_mut(),

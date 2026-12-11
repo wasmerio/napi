@@ -15,7 +15,7 @@
 //!
 //! The guest's linear memory is *imported* (host-created). wasmer's public API
 //! does not let an embedder inject a custom [`LinearMemory`] into a
-//! [`wasmer::Memory`] directly (the backend `VMMemory` enum is private), so the
+//! [`wasmer_engine::Memory`] directly (the backend `VMMemory` enum is private), so the
 //! charge is installed one level down, via custom [`Tunables`]: a
 //! [`BudgetedTunables`] wraps [`BaseTunables`] and returns every host memory
 //! wrapped in a [`BudgetedMemory`]. Installing those tunables on the engine
@@ -37,14 +37,14 @@ use std::sync::{
 use std::time::Duration;
 
 #[cfg(not(target_arch = "wasm32"))]
-use wasmer::sys::vm::{
+use wasmer_engine::sys::vm::{
     ExpectedValue, LinearMemory, MemoryError, ThreadConditions, VMMemory, VMMemoryDefinition,
     VMSharedMemory, VMTable, VMTableDefinition, Waiter, WaiterError,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use wasmer::sys::{BaseTunables, Tunables};
+use wasmer_engine::sys::{BaseTunables, Tunables};
 #[cfg(not(target_arch = "wasm32"))]
-use wasmer::{MemoryStyle, MemoryType, Pages, TableStyle, TableType, WASM_PAGE_SIZE};
+use wasmer_engine::{MemoryStyle, MemoryType, Pages, TableStyle, TableType, WASM_PAGE_SIZE};
 
 /// Sentinel meaning "no memory limit". A budget built with this total tracks
 /// charges for observability but never denies one.
@@ -127,7 +127,7 @@ pub const UNCHARGED_HOST_COPY_BYTES: usize = 16 * 1024;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn pages_to_bytes(pages: Pages) -> u64 {
-    u64::from(pages.0) * WASM_PAGE_SIZE as u64
+    u64::from(pages.pages()) * WASM_PAGE_SIZE as u64
 }
 
 /// Round `bytes` up to a whole number of wasm pages, saturating.
@@ -1456,7 +1456,7 @@ impl LinearMemory for BudgetedMemory {
             .map_err(|_| MemoryError::CouldNotGrow {
                 current: self.inner.size(),
                 attempted_delta: Pages::from_bytes_rounded_up(min_size.saturating_sub(before))
-                    .unwrap_or(Pages(u32::MAX)),
+                    .unwrap_or(Pages::max_value()),
             })?;
 
         match self.inner.grow_at_least(min_size) {
@@ -1555,29 +1555,30 @@ impl<T: Tunables> BudgetedTunables<T> {
         if self.budget.is_unlimited() {
             return None;
         }
-        let pages = (self.budget.memory_limit() / WASM_PAGE_SIZE as u64).min(u64::from(u32::MAX));
-        Some(Pages(pages as u32))
+        // A budget beyond what a wasm32 memory can hold caps it at its maximum.
+        let pages = (self.budget.memory_limit() / WASM_PAGE_SIZE as u64)
+            .min(u64::from(Pages::max_value().pages()));
+        Pages::try_from(pages as u32).ok()
     }
 
     /// Clamp a requested memory's maximum to the budget ceiling (cheap layer-1
     /// cap; exact accounting still happens in [`BudgetedMemory`]).
     fn adjust_memory(&self, requested: &MemoryType) -> MemoryType {
-        let mut adjusted = *requested;
-        if let Some(cap) = self.budget_max_pages() {
-            adjusted.maximum = Some(match adjusted.maximum {
-                Some(max) => max.min(cap),
-                None => cap,
-            });
-        }
+        let Some(cap) = self.budget_max_pages() else {
+            return *requested;
+        };
+        let maximum = requested.maximum().map_or(cap, |max| max.min(cap));
+        let Ok(adjusted) =
+            MemoryType::new(requested.minimum(), Some(maximum), requested.is_shared());
         adjusted
     }
 
     fn validate_memory(&self, ty: &MemoryType) -> Result<(), MemoryError> {
         if let Some(cap) = self.budget_max_pages()
-            && ty.minimum > cap
+            && ty.minimum() > cap
         {
             return Err(MemoryError::MinimumMemoryTooLarge {
-                min_requested: ty.minimum,
+                min_requested: ty.minimum(),
                 max_allowed: cap,
             });
         }
@@ -1649,8 +1650,8 @@ pub fn budgeted_tunables(budget: Arc<ResourceBudget>) -> BudgetedTunables<BaseTu
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use wasmer::sys::{Cranelift, EngineBuilder};
-    use wasmer::{Memory, MemoryType, Pages, Store, WASM_PAGE_SIZE};
+    use wasmer_engine::sys::{Cranelift, EngineBuilder};
+    use wasmer_engine::{Memory, MemoryType, Pages, Store, WASM_PAGE_SIZE};
 
     const PAGE: u64 = WASM_PAGE_SIZE as u64;
 
@@ -1700,9 +1701,12 @@ mod tests {
         // Budget of 10 pages; a memory that requests no maximum is clamped.
         let budget = ResourceBudget::with_memory_limit(10 * PAGE);
         let mut store = budgeted_store(budget);
-        let memory =
-            Memory::new(&mut store, MemoryType::new(1, None, false)).expect("1-page memory fits");
-        assert_eq!(memory.ty(&store).maximum, Some(Pages(10)));
+        let memory = Memory::new(&mut store, MemoryType::new(1, None, false).unwrap())
+            .expect("1-page memory fits");
+        assert_eq!(
+            memory.ty(&store).maximum(),
+            Some(Pages::try_from(10).unwrap())
+        );
     }
 
     #[test]
@@ -1712,12 +1716,12 @@ mod tests {
         let budget = ResourceBudget::with_memory_limit(10 * PAGE);
         let mut store = budgeted_store(Arc::clone(&budget));
 
-        let memory =
-            Memory::new(&mut store, MemoryType::new(1, None, false)).expect("initial page fits");
+        let memory = Memory::new(&mut store, MemoryType::new(1, None, false).unwrap())
+            .expect("initial page fits");
         assert_eq!(budget.memory_charged(), PAGE, "minimum charged up front");
 
         let mut pages = 1u32;
-        while memory.grow(&mut store, Pages(1)).is_ok() {
+        while memory.grow(&mut store, 1).is_ok() {
             pages += 1;
             assert!(pages <= 100, "grow was never capped");
         }
@@ -1725,7 +1729,7 @@ mod tests {
         assert_eq!(pages, 10, "capped at the 10-page budget");
         assert_eq!(budget.memory_charged(), 10 * PAGE);
         // Still denied after the cap, and no charge leaked from the attempt.
-        assert!(memory.grow(&mut store, Pages(1)).is_err());
+        assert!(memory.grow(&mut store, 1).is_err());
         assert_eq!(budget.memory_charged(), 10 * PAGE);
     }
 
@@ -1734,11 +1738,9 @@ mod tests {
         let budget = ResourceBudget::with_memory_limit(100 * PAGE);
         {
             let mut store = budgeted_store(Arc::clone(&budget));
-            let memory =
-                Memory::new(&mut store, MemoryType::new(3, None, false)).expect("3 pages fit");
-            memory
-                .grow(&mut store, Pages(5))
-                .expect("grow within budget");
+            let memory = Memory::new(&mut store, MemoryType::new(3, None, false).unwrap())
+                .expect("3 pages fit");
+            memory.grow(&mut store, 5).expect("grow within budget");
             assert_eq!(budget.memory_charged(), 8 * PAGE, "3 min + 5 grown");
         }
         assert_eq!(
@@ -1755,12 +1757,13 @@ mod tests {
         let budget = ResourceBudget::with_memory_limit(6 * PAGE);
         let mut store = budgeted_store(Arc::clone(&budget));
 
-        let _a = Memory::new(&mut store, MemoryType::new(4, None, false)).expect("first fits");
+        let _a =
+            Memory::new(&mut store, MemoryType::new(4, None, false).unwrap()).expect("first fits");
         assert_eq!(budget.memory_charged(), 4 * PAGE);
 
         // The second memory's minimum (4 pages) no longer fits in the 2 pages
         // left, so creation fails rather than overrunning the shared budget.
-        let b = Memory::new(&mut store, MemoryType::new(4, None, false));
+        let b = Memory::new(&mut store, MemoryType::new(4, None, false).unwrap());
         assert!(b.is_err(), "second memory exceeds the shared budget");
         assert_eq!(
             budget.memory_charged(),
@@ -1769,7 +1772,8 @@ mod tests {
         );
 
         // A memory that does fit is accepted.
-        let _c = Memory::new(&mut store, MemoryType::new(2, None, false)).expect("2 pages fit");
+        let _c =
+            Memory::new(&mut store, MemoryType::new(2, None, false).unwrap()).expect("2 pages fit");
         assert_eq!(budget.memory_charged(), 6 * PAGE);
     }
 

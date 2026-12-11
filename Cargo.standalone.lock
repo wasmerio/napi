@@ -239,9 +239,9 @@ dependencies = [
 
 [[package]]
 name = "bumpalo"
-version = "3.20.3"
+version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
+checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 dependencies = [
  "allocator-api2",
 ]
@@ -521,27 +521,27 @@ dependencies = [
 
 [[package]]
 name = "cranelift-assembler-x64"
-version = "0.138.0"
+version = "0.139.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "222b23ccf36fe36ee1b99adff2510bd3762cb47e7332542dd4e1cb9c3c84cbbb"
+checksum = "5de865f8a0c64662ac6d21e469b0434718b787ce81d78a7c42fa50852d92f639"
 dependencies = [
  "cranelift-assembler-x64-meta",
 ]
 
 [[package]]
 name = "cranelift-assembler-x64-meta"
-version = "0.138.0"
+version = "0.139.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "952c71136beac218e5080b31797dcf74a0aa36a12d32eba4583606ed4825dfe5"
+checksum = "f5fd47f5cb662858d9430c3a0ada55e5dcc0b9c075af02094d50218f97480e18"
 dependencies = [
  "cranelift-srcgen",
 ]
 
 [[package]]
 name = "cranelift-bforest"
-version = "0.138.0"
+version = "0.139.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86ad6c0ef2b5f29d768c64107114579e53cbff031f73e7980460dd7b76be6cb3"
+checksum = "d980eb21e75aa7fc5540c3d96b2194933731096ef2e67b1ccbd2891887753215"
 dependencies = [
  "cranelift-entity",
  "wasmtime-internal-core",
@@ -549,18 +549,18 @@ dependencies = [
 
 [[package]]
 name = "cranelift-bitset"
-version = "0.138.0"
+version = "0.139.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f087c2d93f5f0a084213d61c1b3ba66530cbfc25a44dc9e9c058d6b542b110f"
+checksum = "0394893f8783789ddf81685b1d65d2a18d0ab07d256801afcf7c4d70c112f167"
 dependencies = [
  "wasmtime-internal-core",
 ]
 
 [[package]]
 name = "cranelift-codegen"
-version = "0.138.0"
+version = "0.139.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c21e04ef21284a7e1ee65bc8440e78bc63a1b500964978902ab3b0b05969ae3"
+checksum = "85d04c06dcc2f487dc86c03a94b403006f2de3655c2613c4d6ffde76c931c0f5"
 dependencies = [
  "bumpalo",
  "cranelift-assembler-x64",
@@ -585,9 +585,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-codegen-meta"
-version = "0.138.0"
+version = "0.139.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73b3d4b111ce054571a6985bbff37c55aab40a04b968da00b3807675cec8c095"
+checksum = "e74dbdefa308f01b2c74f28c9292957f994766818f6f65cd190bf41dd1a169dd"
 dependencies = [
  "cranelift-assembler-x64-meta",
  "cranelift-codegen-shared",
@@ -597,24 +597,24 @@ dependencies = [
 
 [[package]]
 name = "cranelift-codegen-shared"
-version = "0.138.0"
+version = "0.139.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e1aaed1dcf216d6eb0916982edd34403d21d5df9f360528e7a2b85203d760a7"
+checksum = "224defa17d717efa8994611c3eb900a6a310d8b89a047cb3158a2be76acec47c"
 
 [[package]]
 name = "cranelift-control"
-version = "0.138.0"
+version = "0.139.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff1d071a686ae206a65ecc9a498d16d6926ecb6120f434c618de8cdccd255ae7"
+checksum = "9be95089d679d75cfb3040e02b15e7c664500def831bb341094943139e8af172"
 dependencies = [
  "arbitrary",
 ]
 
 [[package]]
 name = "cranelift-entity"
-version = "0.138.0"
+version = "0.139.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a51ab5d8ff3bbc6b7df0a3d3c6740e9af488fb5d38654ce1595f598d3da21456"
+checksum = "5e2cea97d50f3d6829149d3ed85389beee462110b957c0aa468a609734fbbf2c"
 dependencies = [
  "cranelift-bitset",
  "wasmtime-internal-core",
@@ -622,28 +622,27 @@ dependencies = [
 
 [[package]]
 name = "cranelift-frontend"
-version = "0.138.0"
+version = "0.139.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39e025bb120162a1b60d010bbc3237ac1b99b466702b5ae42a974e91afcb9725"
+checksum = "debf7d322b03c8676f070e397340339b293e290fe5619c89fb500757b7aa9cf8"
 dependencies = [
  "cranelift-codegen",
  "hashbrown 0.17.1",
  "log",
  "smallvec",
- "target-lexicon",
 ]
 
 [[package]]
 name = "cranelift-isle"
-version = "0.138.0"
+version = "0.139.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bbcbc8f5ef440b5583ed19889b071cbac376b2b8f311d30fc95880876909df3"
+checksum = "1ff8a0388651eaec6ad46d8d6a3148940c91b2d16247e60ef1783ebd3df6178d"
 
 [[package]]
 name = "cranelift-srcgen"
-version = "0.138.0"
+version = "0.139.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1f395483422e6a1961f5e07cc8e200391f3766a5b33b240303c65b301df857c"
+checksum = "8b97b0a94ccfc2a5a1dc2b09dc4799c5ab6d1d7404408d3a45f4be979866cecf"
 
 [[package]]
 name = "crc32fast"
@@ -1366,9 +1365,9 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "1.13.0"
+version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3"
+checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -2720,9 +2719,9 @@ dependencies = [
 
 [[package]]
 name = "regalloc2"
-version = "0.15.2"
+version = "0.15.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "757712e8e61590d6d4f5d563483755538b5aa13467837a3b41cd9832509a7f85"
+checksum = "f96f9aafc8017a29aac9910047746450f7379d9e9bb9c7dae1cf6ff925aac4e0"
 dependencies = [
  "allocator-api2",
  "bumpalo",
@@ -3162,9 +3161,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -3264,11 +3263,10 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "simd_cesu8"
-version = "1.2.0"
+version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11031e251abf8611c80f460e19dbdeb54a66db918e49c65a7065b46ac7aec520"
+checksum = "51d61a816cde498a2e06c57cadc42c3f2f149eadcaf9e18ab388d4190d683873"
 dependencies = [
- "rustc_version",
  "simdutf8",
 ]
 
@@ -3405,9 +3403,9 @@ dependencies = [
 
 [[package]]
 name = "sync_wrapper"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bf256ce5efdfa370213c1dabab5935a12e49f2c58d15e9eac2870d3b4f27263"
+checksum = "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb"
 dependencies = [
  "futures-core",
 ]
@@ -3814,9 +3812,9 @@ dependencies = [
 
 [[package]]
 name = "ureq-proto"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "622dce33c252115466d83f63e9744a18f12b4406aae51a01c15ad8fcf1185eb3"
+checksum = "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57"
 dependencies = [
  "base64 0.23.1",
  "http",
@@ -3904,9 +3902,65 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
-name = "wasixv2"
+name = "wasix-dylink"
 version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "async-lock",
+ "loupe",
+ "thiserror",
+ "tracing",
+ "wasix-exec",
+ "wasm-encoder 0.264.0",
+ "wasmer-compiler",
+ "wasmer-engine",
+ "wasmer-types",
+ "wasmer-vm",
+ "wasmparser 0.264.0",
+ "wlk-abi",
+ "wlk-host",
+ "wlk-syscalls",
+]
+
+[[package]]
+name = "wasix-exec"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "libc",
+ "thiserror",
+ "tracing",
+ "wasmer-asyncify",
+ "wasmer-engine",
+ "wasmer-extension",
+ "wasmer-types",
+ "wasmparser 0.264.0",
+ "wlk-abi",
+ "wlk-host",
+ "wlk-pages",
+ "wlk-syscalls",
+]
+
+[[package]]
+name = "wasix-load"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "futures",
+ "tracing",
+ "wasix-exec",
+ "wasmer-cache",
+ "wasmer-compiler",
+ "wasmer-engine",
+ "wasmer-types",
+ "wlk-host",
+ "wlk-syscalls",
+]
+
+[[package]]
+name = "wasix-runtime"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3917,298 +3971,52 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
- "wasixv2-abi",
- "wasixv2-checkpoint",
- "wasixv2-dylink",
- "wasixv2-exec",
- "wasixv2-host",
- "wasixv2-kernel",
- "wasixv2-load",
- "wasixv2-pages",
- "wasixv2-policy",
- "wasixv2-record",
- "wasixv2-syscalls",
- "wasixv2-trace",
- "wasixv2-vfs",
- "wasixv2-vfs-host",
- "wasixv2-vfs-mem",
- "wasixv2-vfs-overlay",
- "wasixv2-vfs-package",
- "wasixv2-vnet",
- "wasixv2-vnet-host",
- "wasixv2-vnet-switch",
- "wasixv2-wait",
- "wasixv2-wasix1",
+ "wasix-dylink",
+ "wasix-exec",
+ "wasix-load",
+ "wasix-v1-adapter",
  "wasmer-cache",
  "wasmer-config",
  "wasmer-engine",
  "wasmer-package",
  "wasmer-types",
- "wasmparser 0.263.0",
+ "wasmparser 0.264.0",
  "webc",
+ "wlk-abi",
+ "wlk-checkpoint",
+ "wlk-host",
+ "wlk-kernel",
+ "wlk-pages",
+ "wlk-policy",
+ "wlk-record",
+ "wlk-syscalls",
+ "wlk-trace",
+ "wlk-vfs",
+ "wlk-vfs-host",
+ "wlk-vfs-mem",
+ "wlk-vfs-overlay",
+ "wlk-vfs-package",
+ "wlk-vnet",
+ "wlk-vnet-host",
+ "wlk-vnet-switch",
+ "wlk-wait",
 ]
 
 [[package]]
-name = "wasixv2-abi"
+name = "wasix-v1-adapter"
 version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-
-[[package]]
-name = "wasixv2-checkpoint"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
 dependencies = [
- "wasixv2-kernel",
-]
-
-[[package]]
-name = "wasixv2-dylink"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "async-lock",
- "loupe",
- "thiserror",
  "tracing",
- "wasixv2-abi",
- "wasixv2-exec",
- "wasixv2-host",
- "wasixv2-syscalls",
- "wasm-encoder 0.263.0",
- "wasmer-compiler",
+ "wasix-dylink",
+ "wasix-exec",
  "wasmer-engine",
  "wasmer-types",
- "wasmer-vm",
- "wasmparser 0.263.0",
-]
-
-[[package]]
-name = "wasixv2-exec"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "libc",
- "thiserror",
- "tracing",
- "wasixv2-abi",
- "wasixv2-host",
- "wasixv2-pages",
- "wasixv2-syscalls",
- "wasmer-asyncify",
- "wasmer-engine",
- "wasmer-extension",
- "wasmer-types",
- "wasmparser 0.263.0",
-]
-
-[[package]]
-name = "wasixv2-host"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "getrandom 0.4.3",
- "libc",
- "tokio",
- "wasixv2-pages",
-]
-
-[[package]]
-name = "wasixv2-kernel"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "async-trait",
- "futures-util",
- "tracing",
- "wasixv2-abi",
- "wasixv2-host",
- "wasixv2-pages",
- "wasixv2-syscalls",
- "wasixv2-vfs",
- "wasixv2-vnet",
- "wasixv2-wait",
-]
-
-[[package]]
-name = "wasixv2-load"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "futures",
- "tracing",
- "wasixv2-exec",
- "wasixv2-host",
- "wasixv2-syscalls",
- "wasmer-cache",
- "wasmer-compiler",
- "wasmer-engine",
- "wasmer-types",
-]
-
-[[package]]
-name = "wasixv2-pages"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "libc",
-]
-
-[[package]]
-name = "wasixv2-policy"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "wasixv2-syscalls",
-]
-
-[[package]]
-name = "wasixv2-record"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "wasixv2-syscalls",
-]
-
-[[package]]
-name = "wasixv2-syscalls"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "sha2",
- "wasixv2-abi",
- "wasixv2-pages",
- "wasixv2-wait",
-]
-
-[[package]]
-name = "wasixv2-trace"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "tracing",
- "wasixv2-syscalls",
-]
-
-[[package]]
-name = "wasixv2-vfs"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "async-trait",
- "futures-util",
- "wasixv2-abi",
- "wasixv2-pages",
- "wasixv2-syscalls",
- "wasixv2-wait",
-]
-
-[[package]]
-name = "wasixv2-vfs-host"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "async-trait",
- "libc",
- "wasixv2-abi",
- "wasixv2-host",
- "wasixv2-vfs",
-]
-
-[[package]]
-name = "wasixv2-vfs-mem"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "async-trait",
- "wasixv2-abi",
- "wasixv2-pages",
- "wasixv2-vfs",
-]
-
-[[package]]
-name = "wasixv2-vfs-overlay"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "async-trait",
- "futures",
- "wasixv2-abi",
- "wasixv2-vfs",
-]
-
-[[package]]
-name = "wasixv2-vfs-package"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "async-trait",
- "shared-buffer",
- "thiserror",
- "wasixv2-abi",
- "wasixv2-vfs",
- "webc",
-]
-
-[[package]]
-name = "wasixv2-vnet"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "bincode",
- "serde",
- "tracing",
- "wasixv2-abi",
- "wasixv2-wait",
- "web-time",
-]
-
-[[package]]
-name = "wasixv2-vnet-host"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "libc",
- "mio",
- "socket2",
- "tracing",
- "wasixv2-abi",
- "wasixv2-vnet",
- "wasixv2-wait",
-]
-
-[[package]]
-name = "wasixv2-vnet-switch"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "wasixv2-abi",
- "wasixv2-vnet",
- "wasixv2-wait",
-]
-
-[[package]]
-name = "wasixv2-wait"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "wasixv2-abi",
-]
-
-[[package]]
-name = "wasixv2-wasix1"
-version = "0.0.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
-dependencies = [
- "tracing",
- "wasixv2-abi",
- "wasixv2-dylink",
- "wasixv2-exec",
- "wasixv2-host",
- "wasixv2-syscalls",
- "wasixv2-vnet",
- "wasmer-engine",
- "wasmer-types",
- "wasmparser 0.263.0",
+ "wasmparser 0.264.0",
+ "wlk-abi",
+ "wlk-host",
+ "wlk-syscalls",
+ "wlk-vnet",
 ]
 
 [[package]]
@@ -4315,12 +4123,12 @@ dependencies = [
 
 [[package]]
 name = "wasm-encoder"
-version = "0.263.0"
+version = "0.264.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b883a26aea02eaabe2d2c3fba7eb039ef5cdcb5d5201ae5551e73d5e251a81f"
+checksum = "574848c680febb315739f766586b322da8ef271572c495ff5504c780d5de40ad"
 dependencies = [
  "leb128fmt",
- "wasmparser 0.263.0",
+ "wasmparser 0.264.0",
 ]
 
 [[package]]
@@ -4339,7 +4147,7 @@ dependencies = [
 [[package]]
 name = "wasmer-asyncify"
 version = "7.5.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
 dependencies = [
  "wasmer-engine",
 ]
@@ -4347,16 +4155,16 @@ dependencies = [
 [[package]]
 name = "wasmer-c-api-imports"
 version = "7.5.0"
-source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#5dc518cd4678a16b15a416bce7367c2d30aa61a4"
+source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#dfbf3004b60e034fd27c596e526daec4c19e1881"
 dependencies = [
  "anyhow",
  "wasmer-engine",
 ]
 
 [[package]]
-name = "wasmer-c-api-imports-wasixv2"
+name = "wasmer-c-api-imports-extension"
 version = "7.5.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
 dependencies = [
  "wasmer-c-api-imports",
  "wasmer-engine",
@@ -4366,7 +4174,7 @@ dependencies = [
 [[package]]
 name = "wasmer-cache"
 version = "7.5.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
 dependencies = [
  "async-trait",
  "blake3",
@@ -4386,7 +4194,7 @@ dependencies = [
 [[package]]
 name = "wasmer-compiler"
 version = "7.5.0"
-source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#5dc518cd4678a16b15a416bce7367c2d30aa61a4"
+source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#dfbf3004b60e034fd27c596e526daec4c19e1881"
 dependencies = [
  "addr2line 0.27.1",
  "backtrace",
@@ -4419,14 +4227,14 @@ dependencies = [
  "thiserror",
  "wasmer-types",
  "wasmer-vm",
- "wasmparser 0.263.0",
+ "wasmparser 0.264.0",
  "which",
 ]
 
 [[package]]
 name = "wasmer-compiler-cranelift"
 version = "7.5.0"
-source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#5dc518cd4678a16b15a416bce7367c2d30aa61a4"
+source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#dfbf3004b60e034fd27c596e526daec4c19e1881"
 dependencies = [
  "cranelift-codegen",
  "cranelift-entity",
@@ -4437,7 +4245,6 @@ dependencies = [
  "more-asserts",
  "object 0.41.0",
  "rayon",
- "regalloc2",
  "smallvec",
  "target-lexicon",
  "tracing",
@@ -4448,7 +4255,7 @@ dependencies = [
 [[package]]
 name = "wasmer-compiler-llvm"
 version = "7.5.0"
-source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#5dc518cd4678a16b15a416bce7367c2d30aa61a4"
+source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#dfbf3004b60e034fd27c596e526daec4c19e1881"
 dependencies = [
  "byteorder",
  "crossbeam-channel",
@@ -4471,7 +4278,7 @@ dependencies = [
 [[package]]
 name = "wasmer-config"
 version = "0.705.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
 dependencies = [
  "anyhow",
  "bytesize",
@@ -4493,7 +4300,7 @@ dependencies = [
 [[package]]
 name = "wasmer-derive"
 version = "7.5.0"
-source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#5dc518cd4678a16b15a416bce7367c2d30aa61a4"
+source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#dfbf3004b60e034fd27c596e526daec4c19e1881"
 dependencies = [
  "proc-macro-error2",
  "proc-macro2",
@@ -4504,7 +4311,7 @@ dependencies = [
 [[package]]
 name = "wasmer-engine"
 version = "7.5.0"
-source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#5dc518cd4678a16b15a416bce7367c2d30aa61a4"
+source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#dfbf3004b60e034fd27c596e526daec4c19e1881"
 dependencies = [
  "bindgen",
  "bytes",
@@ -4536,7 +4343,7 @@ dependencies = [
  "wasmer-derive",
  "wasmer-types",
  "wasmer-vm",
- "wasmparser 0.263.0",
+ "wasmparser 0.264.0",
  "wat",
  "which",
  "windows-sys 0.61.2",
@@ -4546,14 +4353,14 @@ dependencies = [
 [[package]]
 name = "wasmer-extension"
 version = "7.5.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
 dependencies = [
  "wasmer-engine",
 ]
 
 [[package]]
 name = "wasmer-napi"
-version = "0.705.0"
+version = "0.800.0-alpha.1"
 dependencies = [
  "anyhow",
  "cc",
@@ -4569,7 +4376,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
- "wasmer-c-api-imports-wasixv2",
+ "wasmer-c-api-imports-extension",
  "wasmer-engine",
  "wasmer-extension",
  "wasmer-sdk",
@@ -4580,7 +4387,7 @@ dependencies = [
 [[package]]
 name = "wasmer-package"
 version = "0.705.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4620,7 +4427,7 @@ dependencies = [
 [[package]]
 name = "wasmer-sdk"
 version = "0.1.0"
-source = "git+https://github.com/wasmerio/wasmer-next?rev=886b860ea72ad0f2c8a9c8276b8af386032f8979#886b860ea72ad0f2c8a9c8276b8af386032f8979"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4635,30 +4442,30 @@ dependencies = [
  "thiserror",
  "tokio",
  "toml",
- "wasixv2",
- "wasixv2-abi",
- "wasixv2-host",
- "wasixv2-load",
- "wasixv2-pages",
- "wasixv2-vfs",
- "wasixv2-vfs-mem",
- "wasixv2-vnet",
- "wasixv2-vnet-host",
- "wasixv2-wait",
+ "wasix-load",
+ "wasix-runtime",
  "wasmer-cache",
  "wasmer-config",
  "wasmer-engine",
  "wasmer-extension",
  "wasmer-package",
  "wasmer-types",
- "wasmparser 0.263.0",
+ "wasmparser 0.264.0",
  "webc",
+ "wlk-abi",
+ "wlk-host",
+ "wlk-pages",
+ "wlk-vfs",
+ "wlk-vfs-mem",
+ "wlk-vnet",
+ "wlk-vnet-host",
+ "wlk-wait",
 ]
 
 [[package]]
 name = "wasmer-types"
 version = "7.5.0"
-source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#5dc518cd4678a16b15a416bce7367c2d30aa61a4"
+source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#dfbf3004b60e034fd27c596e526daec4c19e1881"
 dependencies = [
  "blake3",
  "bytecheck",
@@ -4675,13 +4482,13 @@ dependencies = [
  "sha2",
  "target-lexicon",
  "thiserror",
- "wasmparser 0.263.0",
+ "wasmparser 0.264.0",
 ]
 
 [[package]]
 name = "wasmer-vm"
 version = "7.5.0"
-source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#5dc518cd4678a16b15a416bce7367c2d30aa61a4"
+source = "git+https://github.com/wasmerio/wasmer-runtime?branch=main#dfbf3004b60e034fd27c596e526daec4c19e1881"
 dependencies = [
  "backtrace",
  "bytesize",
@@ -4697,6 +4504,7 @@ dependencies = [
  "libunwind",
  "loupe",
  "mach2",
+ "memmap2 0.9.11",
  "more-asserts",
  "parking_lot",
  "region",
@@ -4719,9 +4527,9 @@ dependencies = [
 
 [[package]]
 name = "wasmparser"
-version = "0.263.0"
+version = "0.264.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f5fa0a054ae153606df820eb0a84213e28cda41bbe04ba2628e71b6ba100fcb"
+checksum = "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
 dependencies = [
  "bitflags",
  "indexmap",
@@ -4730,9 +4538,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-core"
-version = "51.0.0"
+version = "52.0.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd7abb27d389eee2f4e477c25d40a47bb837a08571bf0262c07aebe634e28774"
+checksum = "8398ec22b065010b19aaf9463abf225d87e14fdd7039e63d8e73d96234baee7a"
 dependencies = [
  "hashbrown 0.17.1",
  "libm",
@@ -4740,22 +4548,22 @@ dependencies = [
 
 [[package]]
 name = "wast"
-version = "263.0.0"
+version = "264.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69d90bcf581b501aa1c358bc5dc0faa979cd375796908860ebcb6d1d70b907c7"
+checksum = "398d8ec24feb170a7225c6111ed41b3a25ed592c1fdd12671669036570352ef5"
 dependencies = [
  "bumpalo",
  "leb128fmt",
  "memchr",
  "unicode-width",
- "wasm-encoder 0.263.0",
+ "wasm-encoder 0.264.0",
 ]
 
 [[package]]
 name = "wat"
-version = "1.263.0"
+version = "1.264.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbc9c5aca783b3f1838be89f3f9937c528b90ec5faa6fb62d809726c16a7d8f7"
+checksum = "503b6b35edf5f4dd672a2a3104a377744f340d65d10d4214546fe6892f956f93"
 dependencies = [
  "wast",
 ]
@@ -4953,6 +4761,196 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "wlk-abi"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+
+[[package]]
+name = "wlk-checkpoint"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "wlk-kernel",
+]
+
+[[package]]
+name = "wlk-host"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+ "tokio",
+ "wlk-pages",
+]
+
+[[package]]
+name = "wlk-kernel"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "tracing",
+ "wlk-abi",
+ "wlk-host",
+ "wlk-pages",
+ "wlk-syscalls",
+ "wlk-vfs",
+ "wlk-vnet",
+ "wlk-wait",
+]
+
+[[package]]
+name = "wlk-pages"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "wlk-policy"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "wlk-syscalls",
+]
+
+[[package]]
+name = "wlk-record"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "wlk-syscalls",
+]
+
+[[package]]
+name = "wlk-syscalls"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "sha2",
+ "wlk-abi",
+ "wlk-pages",
+ "wlk-wait",
+]
+
+[[package]]
+name = "wlk-trace"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "tracing",
+ "wlk-syscalls",
+]
+
+[[package]]
+name = "wlk-vfs"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "wlk-abi",
+ "wlk-pages",
+ "wlk-syscalls",
+ "wlk-wait",
+]
+
+[[package]]
+name = "wlk-vfs-host"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "async-trait",
+ "libc",
+ "wlk-abi",
+ "wlk-host",
+ "wlk-vfs",
+]
+
+[[package]]
+name = "wlk-vfs-mem"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "async-trait",
+ "wlk-abi",
+ "wlk-pages",
+ "wlk-vfs",
+]
+
+[[package]]
+name = "wlk-vfs-overlay"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "async-trait",
+ "futures",
+ "wlk-abi",
+ "wlk-vfs",
+]
+
+[[package]]
+name = "wlk-vfs-package"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "async-trait",
+ "shared-buffer",
+ "thiserror",
+ "webc",
+ "wlk-abi",
+ "wlk-vfs",
+]
+
+[[package]]
+name = "wlk-vnet"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "bincode",
+ "serde",
+ "tracing",
+ "web-time",
+ "wlk-abi",
+ "wlk-wait",
+]
+
+[[package]]
+name = "wlk-vnet-host"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "libc",
+ "mio",
+ "socket2",
+ "tracing",
+ "wlk-abi",
+ "wlk-vnet",
+ "wlk-wait",
+]
+
+[[package]]
+name = "wlk-vnet-switch"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "wlk-abi",
+ "wlk-vnet",
+ "wlk-wait",
+]
+
+[[package]]
+name = "wlk-wait"
+version = "0.0.0"
+source = "git+https://github.com/wasmerio/wasmer-next?rev=95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6#95b6df0a59f78eb24218a46e0e3c02c9a1fd0ae6"
+dependencies = [
+ "wlk-abi",
 ]
 
 [[package]]

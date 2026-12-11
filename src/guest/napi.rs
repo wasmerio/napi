@@ -7,7 +7,9 @@
 use std::ffi::{CString, c_char};
 
 use smallvec::{SmallVec, smallvec};
-use wasmer::{AsStoreMut, Function, FunctionEnv, FunctionEnvMut, Imports, RuntimeError, namespace};
+use wasmer_engine::{
+    AsStoreMut, Function, FunctionEnv, FunctionEnvMut, Imports, RuntimeError, namespace,
+};
 
 use crate::{
     NAPI_EXTENSION_WASMER_MODULE_NAME, NAPI_MODULE_NAME, NapiEnv, RequestedHeap,
@@ -849,7 +851,7 @@ fn message_memory(
 ) -> Option<crate::message::MessageMemory> {
     let (state, store) = env.data_and_store();
     let memory = state.memory.clone()?;
-    if !memory.ty(&store).shared {
+    if !memory.ty(&store).is_shared() {
         return Some(crate::message::MessageMemory::Owned {
             heap: std::sync::Arc::downgrade(&heap),
         });

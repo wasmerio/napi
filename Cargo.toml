@@ -1,6 +1,6 @@
 [package]
 name = "wasmer-napi"
-version = "0.705.0"
+version = "0.800.0-alpha.1"
 description = "NAPI library for Wasmer WebAssembly runtime"
 edition = "2024"
 license = "MIT"
@@ -14,8 +14,8 @@ js = [
   "dep:js-sys",
   "dep:wasm-bindgen",
   "dep:wasm-bindgen-futures",
-  "wasmer/async",
-  "wasmer/js-default",
+  "wasmer-engine/async",
+  "wasmer-engine/js-default",
 ]
 # Implements `wasmer_extension::InstanceExtension` as `NapiExtension`, for runtimes that
 # take instance extensions (a WASIX v2 machine, for one).
@@ -36,25 +36,25 @@ cli = [
 ]
 
 # Compile the standalone CLI with LLVM instead of its default Cranelift backend.
-cli-llvm = ["cli", "wasmer/llvm"]
+cli-llvm = ["cli", "wasmer-engine/llvm"]
 
 [dependencies]
 anyhow = "1"
 # This manifest is consumed as `wasmer-next/lib/napi`, so its Wasmer and WASIX
 # dependencies come from that workspace. Standalone builds use
 # Cargo.standalone.toml.
-wasmer = { workspace = true, default-features = false }
+wasmer-engine = { workspace = true, default-features = false }
 
 # These dependencies are ONLY needed for the standalone runner, which runs
 # guests on WASIX through the SDK.
-wasmer-sdk = { path = "../sdk/native", optional = true, default-features = false, features = [
+wasmer-sdk = { version = "=8.0.0-alpha.1", path = "../sdk/native", optional = true, default-features = false, features = [
   "sys",
   "wasix",
 ] }
-wasmer-c-api-imports-extension = { version = "=7.5.0", path = "../c-api-imports-extension", optional = true, default-features = false, features = [
+wasmer-c-api-imports-extension = { version = "=8.0.0-alpha.1", path = "../c-api-imports-extension", optional = true, default-features = false, features = [
   "sys",
 ] }
-wasmer-extension = { path = "../extension", optional = true }
+wasmer-extension = { version = "=8.0.0-alpha.1", path = "../extension", optional = true }
 tokio = { version = "1", optional = true }
 enum-iterator = "2.3.0"
 offset-allocator = "0.2.0"
@@ -69,7 +69,7 @@ wasm-bindgen-futures = { version = "0.4", optional = true }
 # A guest callback that V8 calls runs to completion from inside V8's frames,
 # which takes the engine's async calls: a WASIX v2 guest's syscalls are async
 # imports, and one that has to wait would trap on a synchronous call.
-wasmer = { workspace = true, default-features = false, features = [
+wasmer-engine = { workspace = true, default-features = false, features = [
   "sys-default",
   "async",
 ] }

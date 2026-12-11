@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use wasmer::{Imports, Instance, Memory, Module, RuntimeError, StoreMut};
+use wasmer_engine::{Imports, Instance, Memory, Module, RuntimeError, StoreMut};
 use wasmer_extension::{CommandScope, InstanceAttachment, InstanceContext, InstanceExtension};
 
 use crate::{NapiCtx, NapiInstantiationState, NapiRuntimeHooks};
@@ -233,11 +233,11 @@ fn runtime_error(error: anyhow::Error) -> RuntimeError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wasmer::{AsStoreMut, Extern, MemoryType, Pages, Store};
+    use wasmer_engine::{AsStoreMut, Extern, MemoryType, Pages, Store};
 
     #[test]
     fn asks_the_commands_runtime_for_engines_a_kill_and_stack() {
-        use wasmer::sys::{Cranelift, EngineBuilder};
+        use wasmer_engine::sys::{Cranelift, EngineBuilder};
 
         let context = NapiCtx::default();
         let mut scope = CommandScope::new();
@@ -250,14 +250,15 @@ mod tests {
             panic!("one change to the command's engines");
         };
         assert_eq!(change.fingerprint(), BUDGETED_ENGINES);
-        let mut engine: wasmer::Engine = EngineBuilder::new(Cranelift::default()).engine().into();
+        let mut engine: wasmer_engine::Engine =
+            EngineBuilder::new(Cranelift::default()).engine().into();
         change.apply(&mut engine).expect("a native engine");
         let mut store = Store::new(engine);
-        let pages = MemoryType::new(Pages(3), Some(Pages(3)), false);
-        let memory = wasmer::Memory::new(&mut store, pages).expect("budgeted memory");
+        let pages = MemoryType::new(3, Some(3), false).unwrap();
+        let memory = wasmer_engine::Memory::new(&mut store, pages).expect("budgeted memory");
         assert_eq!(
             context.budget().snapshot().wasm_linear,
-            3 * wasmer::WASM_PAGE_SIZE as u64
+            3 * wasmer_engine::WASM_PAGE_SIZE as u64
         );
         drop((memory, store));
 
@@ -304,7 +305,7 @@ mod tests {
             .expect("imports can be prepared");
         assert!(!state.has_session(), "nothing to configure without N-API");
         assert!(imports.get_export("env", "uv_get_free_memory").is_some());
-        wasmer::Instance::new(&mut store, &module, &imports).expect("the module links");
+        wasmer_engine::Instance::new(&mut store, &module, &imports).expect("the module links");
     }
 
     #[test]
@@ -320,7 +321,7 @@ mod tests {
         )
         .expect("module compiles");
         let memory =
-            wasmer::Memory::new(&mut store, MemoryType::new(Pages(1), Some(Pages(1)), false))
+            wasmer_engine::Memory::new(&mut store, MemoryType::new(1, Some(1), false).unwrap())
                 .expect("the runtime's memory can be created");
         memory
             .view(&store)

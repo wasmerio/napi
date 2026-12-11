@@ -43,6 +43,7 @@ const NAPI_NUMBER_EXPECTED: i32 = 6;
 const NAPI_ARRAY_EXPECTED: i32 = 8;
 const NAPI_GENERIC_FAILURE: i32 = 9;
 const NAPI_PENDING_EXCEPTION: i32 = 10;
+const NAPI_BIGINT_EXPECTED: i32 = 17;
 const NAPI_ARRAYBUFFER_EXPECTED: i32 = 19;
 const JS_BACKING_TOKEN_MARKER: u64 = 1 << 63;
 const CALLBACK_DEFERRED: u32 = u32::MAX;
@@ -348,6 +349,10 @@ export function wasmer_napi_symbol(description) {
 export function wasmer_napi_string(value) {
   return String(value);
 }
+export function wasmer_napi_coerce_to_string(value) {
+  // Node-API uses ToString, which rejects Symbols.
+  return `${value}`;
+}
 export function wasmer_napi_number(value) {
   return Number(value);
 }
@@ -379,6 +384,15 @@ export function wasmer_napi_console_error(message) {
 //   checkpoint(allowHostTasks, hasRunnableWork) (optional): runs an event loop
 //     turn; returns a Promise. Without it, the default checkpoint runs. A
 //     failure is logged, and the guest sees a failure status.
+//   createRealm() (optional): makes another realm in this Worker for
+//     unofficial_napi_create_realm (an embedder's document frame, say). It
+//     returns {global, evaluate(source, filename, lineOffset, columnOffset),
+//     binding(source), compileFunction(params, source, contextExtensions)}:
+//     its global object, its classic script run (whose completion value is
+//     the result), its napi_run_script and its compile-function. The realm
+//     shares this Worker's intrinsics; keeping its globals apart, and
+//     releasing it, are the embedder's. Without the hook no other realm is
+//     made.
 // It is never enabled implicitly, and the realm serves one environment only.
 const wasmerNapiNativeRealm = (() => {
   const bridge = globalThis.__wasmerNapiNativeRealm;
@@ -403,8 +417,14 @@ const wasmerNapiNativeRealm = (() => {
     invokeCallback: typeof bridge.invokeCallback === 'function' ? bridge.invokeCallback.bind(bridge) : undefined,
     release: typeof bridge.release === 'function' ? bridge.release.bind(bridge) : undefined,
     checkpoint: typeof bridge.checkpoint === 'function' ? bridge.checkpoint.bind(bridge) : undefined,
+    createRealm: typeof bridge.createRealm === 'function' ? bridge.createRealm.bind(bridge) : undefined,
   };
 })();
+// The embedder's realms (createRealm), by their global.
+const wasmerNapiNativeFrames = new WeakMap();
+export function wasmer_napi_native_realm_makes_realms() {
+  return wasmerNapiNativeRealm?.createRealm !== undefined;
+}
 // Never recycle this realm after environment release: unmodified global
 // lexical declarations and intrinsic mutations belong to its first document.
 let wasmerNapiNativeRealmClaimed = false;
@@ -518,6 +538,84 @@ export function wasmer_napi_event_loop_checkpoint(allowHostTasks, hasRunnableWor
 }
 export function wasmer_napi_enqueue_microtask(callback) {
   wasmerNapiHostQueueMicrotask(callback);
+}
+// unofficial_napi_set_promise_reject_callback. V8 calls the callback itself;
+// here the host tells its embedder: a browser fires unhandledrejection and
+// rejectionhandled at the global, after the microtask checkpoint in which the
+// promise was rejected, and Node emits process events. Either way the
+// callback is called as V8 calls it, callback(event, promise, value): event 0
+// with the reason when a rejected promise has no handler, 1 with undefined
+// when a handler is added later. Its exceptions are reported, not thrown.
+// In a browser, only events the host fires count, not ones a script
+// dispatches; Node's process events can be emitted by any script. Event
+// properties are read with getters captured here. Once the callback
+// took a rejection, it is the guest's to report: the browser's own report is
+// cancelled, as Node's is by the listener. Returns a function that removes
+// the listeners, or null on a host that fires neither.
+const wasmerNapiHostGlobal = globalThis;
+const wasmerNapiHostProcess = globalThis.process;
+const wasmerNapiHostProcessOn = wasmerNapiHostProcess?.on;
+const wasmerNapiHostProcessOff = wasmerNapiHostProcess?.off;
+const wasmerNapiAddEventListener = globalThis.EventTarget?.prototype.addEventListener;
+const wasmerNapiRemoveEventListener = globalThis.EventTarget?.prototype.removeEventListener;
+const wasmerNapiEventPreventDefault = globalThis.Event?.prototype.preventDefault;
+const wasmerNapiRejectionEventGetter = key => {
+  const get = globalThis.PromiseRejectionEvent &&
+    Object.getOwnPropertyDescriptor(globalThis.PromiseRejectionEvent.prototype, key)?.get;
+  return get && Function.call.bind(get);
+};
+const wasmerNapiRejectionEventPromise = wasmerNapiRejectionEventGetter('promise');
+const wasmerNapiRejectionEventReason = wasmerNapiRejectionEventGetter('reason');
+const wasmerNapiHostRejectionEvents = typeof wasmerNapiAddEventListener === 'function' &&
+  typeof wasmerNapiRemoveEventListener === 'function' &&
+  typeof wasmerNapiEventPreventDefault === 'function' && !!wasmerNapiRejectionEventPromise &&
+  !!wasmerNapiRejectionEventReason && 'onunhandledrejection' in globalThis;
+export function wasmer_napi_listen_promise_rejections(callback) {
+  const call = (event, promise, value) => {
+    try {
+      wasmerNapiApply(callback, undefined, [event, promise, value]);
+      return true;
+    } catch (error) {
+      let text = '<exception>';
+      try { text = `${error}`; } catch {}
+      wasmer_napi_console_error(`Exception in PromiseRejectCallback:\n${text}`);
+      return false;
+    }
+  };
+  if (wasmerNapiHostRejectionEvents) {
+    const unhandled = event => {
+      if (!event.isTrusted) return;
+      const promise = wasmerNapiRejectionEventPromise(event);
+      if (call(0, promise, wasmerNapiRejectionEventReason(event))) {
+        wasmerNapiApply(wasmerNapiEventPreventDefault, event, []);
+      }
+    };
+    const handled = event => {
+      if (event.isTrusted) call(1, wasmerNapiRejectionEventPromise(event), undefined);
+    };
+    // Capturing, so they run before any listener a script adds.
+    wasmerNapiApply(wasmerNapiAddEventListener, wasmerNapiHostGlobal,
+      ['unhandledrejection', unhandled, true]);
+    wasmerNapiApply(wasmerNapiAddEventListener, wasmerNapiHostGlobal,
+      ['rejectionhandled', handled, true]);
+    return () => {
+      wasmerNapiApply(wasmerNapiRemoveEventListener, wasmerNapiHostGlobal,
+        ['unhandledrejection', unhandled, true]);
+      wasmerNapiApply(wasmerNapiRemoveEventListener, wasmerNapiHostGlobal,
+        ['rejectionhandled', handled, true]);
+    };
+  }
+  if (typeof wasmerNapiHostProcessOn === 'function' && typeof wasmerNapiHostProcessOff === 'function') {
+    const unhandled = (reason, promise) => { call(0, promise, reason); };
+    const handled = promise => { call(1, promise, undefined); };
+    wasmerNapiApply(wasmerNapiHostProcessOn, wasmerNapiHostProcess, ['unhandledRejection', unhandled]);
+    wasmerNapiApply(wasmerNapiHostProcessOn, wasmerNapiHostProcess, ['rejectionHandled', handled]);
+    return () => {
+      wasmerNapiApply(wasmerNapiHostProcessOff, wasmerNapiHostProcess, ['unhandledRejection', unhandled]);
+      wasmerNapiApply(wasmerNapiHostProcessOff, wasmerNapiHostProcess, ['rejectionHandled', handled]);
+    };
+  }
+  return null;
 }
 export function wasmer_napi_get_promise_details(promise) {
   let details = wasmerNapiPromiseDetails.get(promise);
@@ -792,30 +890,38 @@ function wasmerNapiSyncGlobalScope(context, snapshot) {
   });
   return context.scope;
 }
+const wasmerNapiDefineProperty = Object.defineProperty;
 // `realm` is the context of the realm the function belongs to, undefined for
 // the env's own. Only the returned function holds it, so a realm whose only
 // remaining reference is one of its functions is collected with that function.
-export function wasmer_napi_make_callback(context, dispatch, realm) {
+export function wasmer_napi_make_callback(context, dispatch, realm, name = '') {
   const callbacks = context.callbacks;
   const index = callbacks.dispatches.push(dispatch) - 1;
   // Capture only the flag: a retained wrapper must not keep its context alive.
   const nativeRealm = context.nativeRealm === true;
-  return function (...args) {
+  const fn = function (...args) {
     const dispatch = callbacks.dispatches?.[index];
     // new.target lets napi_get_new_target tell construction from a call.
     if (!nativeRealm || dispatch === undefined) return dispatch?.(this, args, new.target, realm);
-    // A native Worker realm makes no other realms, so `realm` is undefined
-    // here and dispatch keeps the bridge's three-argument contract.
+    // The bridge's invokeCallback calls with three arguments; a function of
+    // a realm its embedder made (createRealm) passes that realm on itself.
+    const call = realm === undefined
+      ? dispatch
+      : (self, callArgs, newTarget) => dispatch(self, callArgs, newTarget, realm);
     const invoke = wasmerNapiNativeRealm.invokeCallback;
     wasmerNapiNativeRealm.enterCallback();
     try {
       return invoke === undefined
-        ? dispatch(this, args, new.target)
-        : invoke(dispatch, this, args, new.target);
+        ? call(this, args, new.target)
+        : invoke(call, this, args, new.target);
     } finally {
       wasmerNapiNativeRealm.leaveCallback();
     }
   };
+  wasmerNapiDefineProperty(fn, 'name', {
+    __proto__: null, value: name, writable: false, enumerable: false, configurable: true,
+  });
+  return fn;
 }
 function wasmerNapiCreateGlobalScope(scopeTarget, fallback = globalThis) {
   const scope = new Proxy(scopeTarget, {
@@ -907,6 +1013,11 @@ export function wasmer_napi_native_realm_leave() {
     console.error('Native Worker realm leaveCallback failed', error);
   }
 }
+// A realm the embedder made (createRealm) in a native Worker realm.
+function wasmerNapiNativeFrame(scope) {
+  const isObject = (typeof scope === 'object' && scope !== null) || typeof scope === 'function';
+  return isObject ? wasmerNapiLazyGet(wasmerNapiNativeFrames, scope) : undefined;
+}
 function wasmerNapiRequireNativeRoot(sandbox) {
   if (sandbox != null && sandbox !== wasmerNapiNativeRealm.global) {
     throw new TypeError('Secondary contexts are unsupported in a native Worker realm');
@@ -915,6 +1026,9 @@ function wasmerNapiRequireNativeRoot(sandbox) {
 // Runs a classic script in `context` (unofficial_napi_run_script). The native
 // Worker realm keeps the script's filename and offsets.
 export function wasmer_napi_context_run_script(context, source, filename, lineOffset, columnOffset) {
+  if (context.nativeFrame !== undefined) {
+    return context.nativeFrame.evaluate(source, filename, lineOffset, columnOffset);
+  }
   if (context.nativeRealm) {
     return wasmerNapiNativeRealm.evaluate(source, filename, lineOffset, columnOffset);
   }
@@ -930,10 +1044,36 @@ export function wasmer_napi_create_realm_registry() {
 // to `sandbox` first, as with vm.createContext(sandbox), and returns its key:
 // the sandbox, or the realm's global. A key keeps the first realm made for it.
 export function wasmer_napi_create_realm_context(registry, sandbox) {
-  // A native Worker realm serves one env and makes no other realms.
+  // A native Worker realm makes other realms only through its embedder, and
+  // never over a sandbox.
   if (wasmerNapiNativeRealm !== undefined) {
-    throw new TypeError(
-      'Secondary contexts are unsupported in a native Worker realm; start a fresh Worker');
+    if (wasmerNapiNativeRealm.createRealm === undefined || sandbox != null) {
+      throw new TypeError(
+        'Secondary contexts are unsupported in a native Worker realm; start a fresh Worker');
+    }
+    const frame = wasmerNapiNativeRealm.createRealm();
+    const global = frame?.global;
+    if ((typeof global !== 'object' || global === null) && typeof global !== 'function') {
+      throw new TypeError('The native Worker realm made a realm without a global');
+    }
+    if (global === wasmerNapiNativeRealm.global) {
+      throw new TypeError('The native Worker realm made a realm with its own global');
+    }
+    for (const name of ['evaluate', 'binding', 'compileFunction']) {
+      if (typeof frame[name] !== 'function') {
+        throw new TypeError(`Invalid native Worker realm frame: ${name}`);
+      }
+    }
+    // A global already registered keeps its realm.
+    if (registry.has(global)) return global;
+    registry.set(global, {
+      nativeFrame: frame,
+      scopeTarget: global,
+      scope: global,
+      callbacks: {dispatches: []},
+    });
+    wasmerNapiLazySet(wasmerNapiNativeFrames, global, frame);
+    return global;
   }
   const base = wasmer_napi_create_global_context();
   let context = base;
@@ -968,6 +1108,7 @@ export function wasmer_napi_realm_global(context) {
 // hooks cannot reach the worker global; a sandbox realm resolves identifiers
 // on its sandbox first.
 export function wasmer_napi_context_eval(context, source) {
+  if (context.nativeFrame !== undefined) return context.nativeFrame.binding(source);
   if (context.nativeRealm) return wasmerNapiNativeRealm.binding(source);
   const scope = context.scope;
   return Function('scope', 'source',
@@ -1023,6 +1164,11 @@ function wasmerNapiLowerDynamicImports(params, source, filename) {
   return source;
 }
 export function wasmer_napi_compile_function(scope, contextExtensions, params, source, filename) {
+  const frame = wasmerNapiNativeFrame(scope);
+  if (frame !== undefined) {
+    if (source.startsWith('#!')) source = '//' + source.slice(2);
+    return frame.compileFunction(Array.from(params, String), source, Array.from(contextExtensions ?? []));
+  }
   if (wasmerNapiNativeRealm !== undefined) {
     wasmerNapiRequireNativeRoot(scope);
     if (Array.from(contextExtensions ?? []).length !== 0) {
@@ -1469,6 +1615,103 @@ export function wasmer_napi_arraybuffer_detached_state(value) {
     return 1;
   }
 }
+// napi_get_value_bigint_{int64,uint64}: whether `value` is a BigInt that
+// fits in 64 bits (-1 for a value that is not a BigInt). The low 64 bits come
+// from wasmer_napi_bigint_bits, returned as a wasm i64 (the engine wraps it).
+// BigInt.asIntN and asUintN are taken at load: page code may replace them.
+const wasmerNapiBigIntAsIntN = BigInt.asIntN;
+const wasmerNapiBigIntAsUintN = BigInt.asUintN;
+export function wasmer_napi_bigint_fits(value, signed) {
+  if (typeof value !== 'bigint') return -1;
+  return (signed ? wasmerNapiBigIntAsIntN : wasmerNapiBigIntAsUintN)(64, value) === value ? 1 : 0;
+}
+export function wasmer_napi_bigint_bits(value) {
+  return wasmerNapiBigIntAsIntN(64, value);
+}
+// napi_create_bigint_{int64,uint64}: `bits` (a wasm i64) read signed or not.
+export function wasmer_napi_bigint_from_bits(bits, signed) {
+  return signed ? bits : wasmerNapiBigIntAsUintN(64, bits);
+}
+// napi_detach_arraybuffer: the state wasmer_napi_arraybuffer_detached_state
+// gives after detaching, so 0 for a buffer that can't be detached (a
+// WebAssembly memory's). Detaches with ES2024's transfer, to an empty buffer,
+// else by transferring the buffer to a structured clone.
+const wasmerNapiArrayBufferTransfer = ArrayBuffer.prototype.transfer;
+export function wasmer_napi_detach_arraybuffer(value) {
+  const state = wasmer_napi_arraybuffer_detached_state(value);
+  if (state !== 0) return state;
+  try {
+    if (typeof wasmerNapiArrayBufferTransfer === 'function') {
+      wasmerNapiApply(wasmerNapiArrayBufferTransfer, value, [0]);
+    } else if (wasmerNapiHostStructuredClone) {
+      wasmerNapiHostStructuredClone(value, { transfer: [value] });
+    }
+  } catch {}
+  return wasmer_napi_arraybuffer_detached_state(value);
+}
+// napi_create_dataview, with the intrinsic DataView: null for a value that is
+// neither an ArrayBuffer nor a SharedArrayBuffer, false for a range that does
+// not fit in it. Throws what the constructor throws for a detached buffer:
+// V8's provider makes an empty DataView over one, which JavaScript can't.
+const wasmerNapiDataView = DataView;
+export function wasmer_napi_create_dataview(buffer, offset, length) {
+  let size;
+  try {
+    size = wasmerNapiArrayBufferByteLength(buffer);
+  } catch {
+    try {
+      size = wasmerNapiSharedArrayBufferByteLength?.(buffer);
+    } catch {}
+  }
+  if (size === undefined) return null;
+  if (offset > size || length > size - offset) return false;
+  return new wasmerNapiDataView(buffer, offset, length);
+}
+// unofficial_napi_get_constructor_name, as V8's GetConstructorName walks the
+// prototype chain from the value itself: at each object, a string own
+// Symbol.toStringTag gives the name; from the value's prototype on, so does
+// the name of an own `constructor` that is a function, unless it is empty or
+// "Object". Only data properties count, so no getter runs; a Proxy's traps
+// still do, where V8 runs none, and a trap that throws gives the fallback:
+// "Function", "Array" or "Object", where V8 gives the object's class name.
+// Unlike V8, a function's `name` property stands for its own name, and an
+// object made by a constructor whose prototype was replaced is named from
+// the chain: the constructor that made an object isn't visible from
+// JavaScript.
+const wasmerNapiDescriptor = Object.getOwnPropertyDescriptor;
+const wasmerNapiHasOwn = Object.hasOwn ?? ((object, key) =>
+  wasmerNapiApply(Object.prototype.hasOwnProperty, object, [key]));
+const wasmerNapiToStringTag = Symbol.toStringTag;
+// The value of `object`'s own `key`, when that is a data property, else
+// undefined.
+const wasmerNapiOwnData = (object, key) => {
+  const descriptor = wasmerNapiDescriptor(object, key);
+  return descriptor !== undefined && wasmerNapiHasOwn(descriptor, 'value')
+    ? descriptor.value
+    : undefined;
+};
+export function wasmer_napi_constructor_name(value) {
+  try {
+    let object = value;
+    for (let depth = 0; object !== null && depth < 10000; depth++) {
+      const tag = wasmerNapiOwnData(object, wasmerNapiToStringTag);
+      if (typeof tag === 'string') return tag;
+      if (object !== value) {
+        const constructor = wasmerNapiOwnData(object, 'constructor');
+        if (typeof constructor === 'function') {
+          const name = wasmerNapiOwnData(constructor, 'name');
+          if (typeof name === 'string' && name !== '' && name !== 'Object') return name;
+        }
+      }
+      object = wasmerNapiGetPrototypeOf(object);
+    }
+  } catch {}
+  if (typeof value === 'function') return 'Function';
+  try {
+    if (wasmerNapiIsArray(value)) return 'Array';
+  } catch {}
+  return 'Object';
+}
 export function wasmer_napi_is_dataview(value) {
   // The buffer getter: byteLength throws for a DataView whose buffer is
   // detached, which is still a DataView.
@@ -1700,8 +1943,10 @@ extern "C" {
         context: &JsValue,
         dispatch: &Function,
         realm: &JsValue,
+        name: &str,
     ) -> Function;
     fn wasmer_napi_enqueue_microtask(callback: &Function);
+    fn wasmer_napi_listen_promise_rejections(callback: &Function) -> Option<Function>;
     fn wasmer_napi_event_loop_checkpoint(
         allow_host_tasks: bool,
         has_runnable_work: bool,
@@ -1753,10 +1998,13 @@ extern "C" {
     #[wasm_bindgen(catch)]
     fn wasmer_napi_string(value: &JsValue) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(catch)]
+    fn wasmer_napi_coerce_to_string(value: &JsValue) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch)]
     fn wasmer_napi_number(value: &JsValue) -> Result<JsValue, JsValue>;
     fn wasmer_napi_console_error(message: &str);
     fn wasmer_napi_can_create_global_context() -> bool;
     fn wasmer_napi_has_native_realm() -> bool;
+    fn wasmer_napi_native_realm_makes_realms() -> bool;
     fn wasmer_napi_native_realm_enter();
     fn wasmer_napi_native_realm_leave();
     fn wasmer_napi_create_global_context() -> JsValue;
@@ -1828,6 +2076,17 @@ extern "C" {
     fn wasmer_napi_byte_view(value: &JsValue) -> JsValue;
     fn wasmer_napi_is_arraybuffer(value: &JsValue) -> bool;
     fn wasmer_napi_arraybuffer_detached_state(value: &JsValue) -> i32;
+    fn wasmer_napi_detach_arraybuffer(value: &JsValue) -> i32;
+    #[wasm_bindgen(catch)]
+    fn wasmer_napi_create_dataview(
+        buffer: &JsValue,
+        offset: u32,
+        length: u32,
+    ) -> Result<JsValue, JsValue>;
+    fn wasmer_napi_constructor_name(value: &JsValue) -> String;
+    fn wasmer_napi_bigint_fits(value: &JsValue, signed: bool) -> i32;
+    fn wasmer_napi_bigint_bits(value: &JsValue) -> i64;
+    fn wasmer_napi_bigint_from_bits(bits: i64, signed: bool) -> JsValue;
     fn wasmer_napi_is_dataview(value: &JsValue) -> bool;
     fn wasmer_napi_is_buffer(context: &JsValue, value: &JsValue) -> bool;
     fn wasmer_napi_buffer_view(
@@ -2115,6 +2374,10 @@ struct HostJsEnv {
     bytecodes: IdHashMap<u32, HostJsBytecode>,
     synthetic_modules: IdHashMap<u32, SyntheticModule>,
     source_text_modules: IdHashMap<u32, SourceTextModule>,
+    /// Removes the host listeners that call the promise reject callback.
+    promise_reject_listener: Option<Function>,
+    /// What napi_adjust_external_memory was told this environment holds.
+    external_memory: i64,
 }
 
 struct HostJsBytecode {
@@ -2164,6 +2427,15 @@ impl HostJsEnv {
             bytecodes: IdHashMap::default(),
             synthetic_modules: IdHashMap::default(),
             source_text_modules: IdHashMap::default(),
+            promise_reject_listener: None,
+            external_memory: 0,
+        }
+    }
+
+    /// Removes the listeners of the promise reject callback, if any.
+    fn stop_promise_reject_listener(&mut self) {
+        if let Some(remove) = self.promise_reject_listener.take() {
+            let _ = remove.call0(&JsValue::UNDEFINED);
         }
     }
 
@@ -2534,6 +2806,11 @@ thread_local! {
     // share one JavaScript realm, so guest code reached through one env can
     // reach the others, whose bridge calls may be on the stack below it.
     static GUEST_CALL_DEPTH: Cell<u32> = const { Cell::new(0) };
+    // The env whose promise reject callback hears this thread's rejections.
+    // Envs that aren't native realms share the host's global, where every
+    // listener would hear every env's rejections, so only one listens: the
+    // first to set a callback, as V8 calls only its agent's principal env.
+    static PROMISE_REJECT_OWNER: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Runs guest code, counted in `GUEST_CALL_DEPTH` meanwhile.
@@ -3022,8 +3299,14 @@ pub unsafe extern "C" fn snapi_bridge_unofficial_release_env(env: SnapiEnv) -> i
     if unsafe { snapi_bridge_unofficial_env_release_refused(env) } != 0 {
         return NAPI_INVALID_ARG;
     }
-    let state = unsafe { Box::from_raw(env.cast::<HostJsEnv>()) };
+    let mut state = unsafe { Box::from_raw(env.cast::<HostJsEnv>()) };
     state.live_env_addr.set(0);
+    state.stop_promise_reject_listener();
+    PROMISE_REJECT_OWNER.with(|owner| {
+        if owner.get() == env as usize {
+            owner.set(0);
+        }
+    });
     wasmer_napi_release_global_context(&state.global_context);
     // JS dispatch slots are now empty, so dropping the environment can free all
     // Rust closures immediately, even when JavaScript keeps their wrappers.
@@ -4454,15 +4737,12 @@ pub unsafe extern "C" fn snapi_bridge_create_function(
     ) as Box<CallbackFn>);
     let undefined = JsValue::UNDEFINED;
     let realm = s.current_realm().unwrap_or(&undefined);
-    let function =
-        wasmer_napi_make_callback(&s.global_context, closure.as_ref().unchecked_ref(), realm);
-    if !name.is_null() {
-        let _ = Reflect::set(
-            &function,
-            &JsValue::from_str("displayName"),
-            &JsValue::from_str(&function_name),
-        );
-    }
+    let function = wasmer_napi_make_callback(
+        &s.global_context,
+        closure.as_ref().unchecked_ref(),
+        realm,
+        &function_name,
+    );
     s.closures.push(closure);
     let id = s.agent.insert(function.into());
     unsafe { write(out, id) }.map_or_else(|e| e, |_| NAPI_OK)
@@ -4872,8 +5152,18 @@ pub unsafe extern "C" fn snapi_bridge_unofficial_get_constructor_name(
     value_id: u32,
     name_out: *mut u32,
 ) -> i32 {
-    let _ = (env, value_id, name_out);
-    NAPI_GENERIC_FAILURE
+    let Ok(state) = (unsafe { env_mut(env) }) else {
+        return NAPI_INVALID_ARG;
+    };
+    // As V8: only an object, a function included, has a constructor name.
+    let Some(value) = state.agent.get(value_id) else {
+        return NAPI_INVALID_ARG;
+    };
+    if !value.is_object() && !value.is_function() {
+        return NAPI_INVALID_ARG;
+    }
+    let name = wasmer_napi_constructor_name(value);
+    unsafe { put_primitive(env, name_out, JsValue::from_str(&name)) }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snapi_bridge_unofficial_create_private_symbol(
@@ -4965,8 +5255,30 @@ pub unsafe extern "C" fn snapi_bridge_unofficial_set_promise_reject_callback(
     env: SnapiEnv,
     callback_id: u32,
 ) -> i32 {
-    let _ = (env, callback_id);
-    NAPI_GENERIC_FAILURE
+    let Ok(state) = (unsafe { env_mut(env) }) else {
+        return NAPI_INVALID_ARG;
+    };
+    // As V8: no callback is an invalid argument, not a way to remove one.
+    let Some(callback) = state.agent.get(callback_id) else {
+        return NAPI_INVALID_ARG;
+    };
+    let Some(callback) = callback.dyn_ref::<Function>().cloned() else {
+        return NAPI_FUNCTION_EXPECTED;
+    };
+    // Another env hears this thread's rejections: as for V8's envs other than
+    // the principal one, the callback is accepted and never called.
+    let owner = PROMISE_REJECT_OWNER.with(Cell::get);
+    if owner != 0 && owner != env as usize {
+        return NAPI_OK;
+    }
+    // A host that tells of no rejections keeps the callback set before.
+    let Some(remove) = wasmer_napi_listen_promise_rejections(&callback) else {
+        return NAPI_GENERIC_FAILURE;
+    };
+    state.stop_promise_reject_listener();
+    state.promise_reject_listener = Some(remove);
+    PROMISE_REJECT_OWNER.with(|cell| cell.set(env as usize));
+    NAPI_OK
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snapi_bridge_unofficial_define_lazy_data_properties(
@@ -5540,7 +5852,9 @@ pub unsafe extern "C" fn snapi_bridge_unofficial_create_realm(
     if realm_out.is_null() {
         return NAPI_INVALID_ARG;
     }
-    if has_native_realm() {
+    // A native Worker realm makes other realms only through its embedder
+    // (createRealm), and never over a sandbox.
+    if has_native_realm() && (sandbox_id != 0 || !wasmer_napi_native_realm_makes_realms()) {
         state.last_exception = Some(
             TypeError::new(
                 "Secondary contexts are unsupported in a native Worker realm; start a fresh Worker",
@@ -6867,7 +7181,7 @@ pub unsafe extern "C" fn snapi_bridge_coerce_to_string(
     };
     // Convert in JS: a round trip through a Rust String would cost two
     // transcodes and replace lone surrogates with U+FFFD.
-    match wasmer_napi_string(&value) {
+    match wasmer_napi_coerce_to_string(&value) {
         Ok(text) => {
             let id = state.agent.insert_primitive(text);
             unsafe { write(out_id, id) }.map_or_else(|err| err, |()| NAPI_OK)
@@ -7196,8 +7510,7 @@ pub unsafe extern "C" fn snapi_bridge_create_bigint_int64(
     value: i64,
     out_id: *mut u32,
 ) -> i32 {
-    let _ = (env, value, out_id);
-    NAPI_GENERIC_FAILURE
+    unsafe { put_primitive(env, out_id, wasmer_napi_bigint_from_bits(value, true)) }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snapi_bridge_create_bigint_uint64(
@@ -7205,8 +7518,8 @@ pub unsafe extern "C" fn snapi_bridge_create_bigint_uint64(
     value: u64,
     out_id: *mut u32,
 ) -> i32 {
-    let _ = (env, value, out_id);
-    NAPI_GENERIC_FAILURE
+    let bigint = wasmer_napi_bigint_from_bits(value as i64, false);
+    unsafe { put_primitive(env, out_id, bigint) }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snapi_bridge_get_value_bigint_int64(
@@ -7215,8 +7528,7 @@ pub unsafe extern "C" fn snapi_bridge_get_value_bigint_int64(
     value: *mut i64,
     lossless: *mut i32,
 ) -> i32 {
-    let _ = (env, id, value, lossless);
-    NAPI_GENERIC_FAILURE
+    unsafe { get_bigint64(env, id, true, value, lossless) }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snapi_bridge_get_value_bigint_uint64(
@@ -7225,8 +7537,37 @@ pub unsafe extern "C" fn snapi_bridge_get_value_bigint_uint64(
     value: *mut u64,
     lossless: *mut i32,
 ) -> i32 {
-    let _ = (env, id, value, lossless);
-    NAPI_GENERIC_FAILURE
+    unsafe { get_bigint64(env, id, false, value.cast(), lossless) }
+}
+
+/// napi_get_value_bigint_{int64,uint64}: the BigInt's low 64 bits (the same
+/// bits signed or not), and whether it fits in a signed or unsigned 64 bits.
+unsafe fn get_bigint64(
+    env: SnapiEnv,
+    id: u32,
+    signed: bool,
+    value: *mut i64,
+    lossless: *mut i32,
+) -> i32 {
+    let Ok(state) = (unsafe { env_mut(env) }) else {
+        return NAPI_INVALID_ARG;
+    };
+    let Some(bigint) = state.agent.get(id) else {
+        return NAPI_INVALID_ARG;
+    };
+    let fits = wasmer_napi_bigint_fits(bigint, signed);
+    if fits < 0 {
+        return NAPI_BIGINT_EXPECTED;
+    }
+    if value.is_null() || lossless.is_null() {
+        return NAPI_INVALID_ARG;
+    }
+    let bits = wasmer_napi_bigint_bits(bigint);
+    unsafe {
+        value.write(bits);
+        lossless.write(fits);
+    }
+    NAPI_OK
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snapi_bridge_create_date(
@@ -7316,8 +7657,19 @@ pub unsafe extern "C" fn snapi_bridge_create_external_buffer(
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snapi_bridge_detach_arraybuffer(env: SnapiEnv, id: u32) -> i32 {
-    let _ = (env, id);
-    NAPI_GENERIC_FAILURE
+    let Ok(state) = (unsafe { env_mut(env) }) else {
+        return NAPI_INVALID_ARG;
+    };
+    let Some(value) = state.agent.get(id) else {
+        return NAPI_INVALID_ARG;
+    };
+    // As V8: a SharedArrayBuffer is not an ArrayBuffer, and a buffer that
+    // can't be detached (a WebAssembly memory's) is a failure.
+    match wasmer_napi_detach_arraybuffer(value) {
+        1 => NAPI_OK,
+        0 => NAPI_GENERIC_FAILURE,
+        _ => NAPI_ARRAYBUFFER_EXPECTED,
+    }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snapi_bridge_is_detached_arraybuffer(
@@ -7498,8 +7850,34 @@ pub unsafe extern "C" fn snapi_bridge_create_dataview(
     byte_offset: u32,
     out_id: *mut u32,
 ) -> i32 {
-    let _ = (env, byte_length, arraybuffer_id, byte_offset, out_id);
-    NAPI_GENERIC_FAILURE
+    let Ok(state) = (unsafe { env_mut(env) }) else {
+        return NAPI_INVALID_ARG;
+    };
+    let Some(buffer) = state.agent.get(arraybuffer_id) else {
+        return NAPI_INVALID_ARG;
+    };
+    match wasmer_napi_create_dataview(buffer, byte_offset, byte_length) {
+        Ok(view) if view.is_null() => NAPI_ARRAYBUFFER_EXPECTED,
+        Ok(view) if view.is_falsy() => {
+            // As V8, which throws this and returns napi_pending_exception.
+            let error = js_sys::RangeError::new(
+                "byte_offset + byte_length should be less than or equal to the size in bytes \
+                 of the array passed in",
+            );
+            let _ = Reflect::set(
+                &error,
+                &JsValue::from_str("code"),
+                &JsValue::from_str("ERR_NAPI_INVALID_DATAVIEW_ARGS"),
+            );
+            state.last_exception = Some(error.into());
+            NAPI_PENDING_EXCEPTION
+        }
+        Ok(view) => unsafe { put_value(env, out_id, view) },
+        Err(error) => {
+            state.last_exception = Some(error);
+            NAPI_PENDING_EXCEPTION
+        }
+    }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snapi_bridge_get_dataview_info(
@@ -7655,8 +8033,18 @@ pub unsafe extern "C" fn snapi_bridge_adjust_external_memory(
     change: i64,
     adjusted: *mut i64,
 ) -> i32 {
-    let _ = (env, change, adjusted);
-    NAPI_GENERIC_FAILURE
+    let Ok(state) = (unsafe { env_mut(env) }) else {
+        return NAPI_INVALID_ARG;
+    };
+    if adjusted.is_null() {
+        return NAPI_INVALID_ARG;
+    }
+    // The host engine can't be told of memory outside its heap, so this only
+    // keeps a running total, never below zero. V8 keeps one per isolate,
+    // shared by its envs; this is the env's own.
+    state.external_memory = state.external_memory.saturating_add(change).max(0);
+    unsafe { adjusted.write(state.external_memory) };
+    NAPI_OK
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snapi_bridge_get_node_version(
@@ -9244,6 +9632,26 @@ mod tests {
         });
     }
 
+    #[wasm_bindgen_test]
+    fn coerce_to_string_rejects_a_symbol_as_to_string_does() {
+        with_env(|env, state| {
+            let symbol = state
+                .agent
+                .insert_primitive(js_sys::Symbol::for_("napi").into());
+            let mut out = 0;
+            assert_eq!(
+                unsafe { snapi_bridge_coerce_to_string(env, symbol, &mut out) },
+                NAPI_PENDING_EXCEPTION
+            );
+            let error = unsafe { env_mut(env) }
+                .unwrap()
+                .last_exception
+                .take()
+                .expect("an exception");
+            assert!(error.is_instance_of::<js_sys::TypeError>(), "{error:?}");
+        });
+    }
+
     /// Runs `source` in the realm `realm` (the env's own for 0).
     fn run_in(env: SnapiEnv, realm: u32, source: &str) -> Result<JsValue, i32> {
         let state = unsafe { env_mut(env) }.unwrap();
@@ -9833,9 +10241,9 @@ mod tests {
     /// zero their outputs. Exercise real Wasmer dispatch, not adapter inference.
     #[wasm_bindgen_test]
     fn guest_trusted_script_imports_report_unsupported_and_validate_outputs() {
-        use wasmer::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
+        use wasmer_engine::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
         let mut store = Store::default();
-        let memory = Memory::new(&mut store, MemoryType::new(1, None, false)).unwrap();
+        let memory = Memory::new(&mut store, MemoryType::new(1, None, false).unwrap()).unwrap();
         let env = new_env();
         let mut napi_env = crate::env::NapiEnv::new(
             crate::budget::ResourceBudget::unlimited(),
@@ -9932,13 +10340,13 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn guest_imports_enter_and_leave_realms() {
-        use wasmer::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
+        use wasmer_engine::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
 
         const TOKEN: u32 = 64;
         const OTHER_TOKEN: u32 = 72;
         const GLOBAL: u32 = 80;
         let mut store = Store::default();
-        let memory = Memory::new(&mut store, MemoryType::new(1, None, false)).unwrap();
+        let memory = Memory::new(&mut store, MemoryType::new(1, None, false).unwrap()).unwrap();
         let env = new_env();
         let mut napi_env = crate::env::NapiEnv::new(
             crate::budget::ResourceBudget::unlimited(),
@@ -10064,12 +10472,12 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn guest_contextify_imports_resolve_contexts_to_realms() {
-        use wasmer::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
+        use wasmer_engine::{FunctionEnv, Imports, Instance, Memory, MemoryType, Module, Store};
 
         const SOURCE: u32 = 16;
         const RESULT: u32 = 32;
         let mut store = Store::default();
-        let memory = Memory::new(&mut store, MemoryType::new(1, None, false)).unwrap();
+        let memory = Memory::new(&mut store, MemoryType::new(1, None, false).unwrap()).unwrap();
         let env = new_env();
         let mut napi_env = crate::env::NapiEnv::new(
             crate::budget::ResourceBudget::unlimited(),

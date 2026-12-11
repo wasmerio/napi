@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use wasmer::{Engine, Module};
+use wasmer_engine::{Engine, Module};
 use wasmer_napi::NapiCtx;
 
 mod wat_guest;
@@ -263,7 +263,7 @@ fn a_host_stop_before_release_blocks_guest_finalizers() {
 /// release the env there. The isolate must then stay charged to the budget,
 /// not leak unaccounted.
 ///
-/// `wasmer::Store` is not `Send`; embedders that move stores anyway do so
+/// `wasmer_engine::Store` is not `Send`; embedders that move stores anyway do so
 /// unsafely, and this test does the same to reach that path.
 #[test]
 fn an_env_whose_store_is_dropped_on_another_thread_stays_charged() {

@@ -29,7 +29,9 @@ reported and a live one is not.
 realm, with and without a fake `__wasmerNapiNativeRealm` bridge. With it,
 scripts run in the realm's global with their filename and offsets, global
 lexical declarations persist, the realm serves one environment and refuses
-secondary contexts, context extensions and modules, callbacks and drained guest
+secondary contexts (but those its embedder makes with a `createRealm` hook,
+whose scripts, compiled functions and callbacks keep to their realm), context
+extensions and modules, callbacks and drained guest
 code are bracketed, an `invokeCallback` hook makes JavaScript calls into guest
 functions, checkpoints, release and the bracketing hooks go to the
 bridge without letting its errors escape, and the bridge global is removed once
@@ -44,6 +46,23 @@ ones are; a SharedArrayBuffer, a view, a proxy or a look-alike is not an
 ArrayBuffer. Page code that afterwards replaces the ArrayBuffer getters,
 `Function.prototype.call` or `Uint8Array`, with functions that throw or that
 accept anything, changes none of these answers.
+
+`rejections-and-values.test.mjs` loads the whole embedded JavaScript into a
+`vm` realm. It checks that napi_detach_arraybuffer detaches buffers of any
+realm with ES2024's `transfer`, and without it through `structuredClone`, and
+refuses a WebAssembly memory's buffer and anything but an ArrayBuffer; that
+napi_create_dataview takes ArrayBuffers and SharedArrayBuffers, refuses a range
+that does not fit and uses the intrinsic `DataView`; that
+unofficial_napi_get_constructor_name gives V8's names (a string
+`Symbol.toStringTag`, then the `constructor` from the prototype on) without
+running getters; and that BigInts convert with the intrinsic `asIntN` and
+`asUintN`. For the promise reject callback, a stand-in browser global checks
+that only trusted `unhandledrejection` and `rejectionhandled` events call it,
+with V8's events and arguments, through capturing listeners and getters taken
+at load, that a rejection it took is not reported by the browser too, and that
+removing it removes the listeners; child processes (the test runner fails a
+test that leaves a rejection unhandled) check Node's `unhandledRejection` and
+`rejectionHandled` the same way. A host with neither refuses the callback.
 
 Custom `Error.prepareStackTrace` tests detect whether the engine honors the
 hook. Bun 1.3.14 does not honor it in the same way as V8, so those three tests skip

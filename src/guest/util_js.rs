@@ -10,7 +10,7 @@
 // access over a view cached per guest memory.
 
 use wasm_bindgen::{JsValue, prelude::wasm_bindgen};
-use wasmer::{FunctionEnvMut, js::AsJs};
+use wasmer_engine::{FunctionEnvMut, js::AsJs};
 
 use crate::{
     GuestBackingStoreMapping, HostBufferCopy, NapiEnv, snapi::snapi_bridge_create_reference,
@@ -453,7 +453,7 @@ pub fn allocate_guest_buffer(env: &mut FunctionEnvMut<NapiEnv>, byte_len: usize)
             // Guest code: releasing an env from inside it is refused.
             match crate::snapi_js::call_guest(|| {
                 malloc_fn.call(
-                    &mut wasmer::AsStoreMut::as_store_mut(env),
+                    &mut wasmer_engine::AsStoreMut::as_store_mut(env),
                     allocation_len as i32,
                 )
             }) {

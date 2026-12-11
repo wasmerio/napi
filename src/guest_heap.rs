@@ -69,8 +69,8 @@ use std::sync::{
 };
 
 use offset_allocator::{Allocation, Allocator as OffsetAllocator};
-use wasmer::sys::NativeEngineExt;
-use wasmer::{AsStoreMut, AsStoreRef, FunctionEnv, Memory, MemoryStyle, Pages, StoreMut};
+use wasmer_engine::sys::NativeEngineExt;
+use wasmer_engine::{AsStoreMut, AsStoreRef, FunctionEnv, Memory, MemoryStyle, Pages, StoreMut};
 
 use crate::NapiEnv;
 use crate::budget::{Pool, ResourceBudget};
@@ -80,7 +80,7 @@ use crate::budget::{Pool, ResourceBudget};
 /// this factor). 16 covers V8 backing-store alignment and every bridge use.
 const UNIT: u32 = 16;
 
-const WASM_PAGE: u32 = wasmer::WASM_PAGE_SIZE as u32;
+const WASM_PAGE: u32 = wasmer_engine::WASM_PAGE_SIZE as u32;
 
 /// Minimum bytes claimed per grow, to amortize grow calls and chunk overhead.
 const MIN_CHUNK_BYTES: u32 = 1024 * 1024;
@@ -220,7 +220,7 @@ impl GuestHeap {
     /// that starts. The first env to reach a shared memory sets it.
     pub(crate) fn get_or_create(
         store: &mut StoreMut<'_>,
-        memory: &wasmer::Memory,
+        memory: &wasmer_engine::Memory,
         budget: Arc<ResourceBudget>,
         limit: Option<u64>,
     ) -> Option<Arc<Self>> {
@@ -231,7 +231,7 @@ impl GuestHeap {
         // Shared memories: one heap per base, reused across threads/envs.
         // Non-shared memories are single-threaded (conformance lane) — a fresh
         // heap each time is fine and avoids cross-instance base-key collisions.
-        if !memory.ty(store).shared {
+        if !memory.ty(store).is_shared() {
             return Self::new(store, memory, budget, limit);
         }
         let mut reg = shared_registry()
@@ -271,7 +271,7 @@ impl GuestHeap {
     /// [`GuestHeap::get_or_create`] so envs sharing a memory share the heap.
     pub(crate) fn new(
         store: &mut StoreMut<'_>,
-        memory: &wasmer::Memory,
+        memory: &wasmer_engine::Memory,
         budget: Arc<ResourceBudget>,
         limit: Option<u64>,
     ) -> Option<Arc<Self>> {
@@ -282,7 +282,7 @@ impl GuestHeap {
             integrity_warn("memory has no base mapping; guest heap disabled");
             return None;
         }
-        let max_pages = ty.maximum.map(|p| p.0).unwrap_or(65536).min(65536);
+        let max_pages = ty.maximum().map_or(65536, Pages::pages).min(65536);
         // Whole pages only: the heap claims by growing the memory.
         let limit_pages = limit.map_or(65536, |bytes| bytes / u64::from(WASM_PAGE));
         let max_bytes = u64::from(max_pages).min(limit_pages) * u64::from(WASM_PAGE);
@@ -290,7 +290,7 @@ impl GuestHeap {
         // The base can only be stable if the whole range is reserved up
         // front. On 64-bit hosts this is always the case for wasm32.
         match store.engine().tunables().memory_style(&ty) {
-            MemoryStyle::Static if MemoryStyle::static_bound().0 >= max_pages => {}
+            MemoryStyle::Static if MemoryStyle::static_bound().pages() >= max_pages => {}
             style => {
                 integrity_warn(&format!(
                     "memory style {style:?} does not guarantee a stable base; \
@@ -565,7 +565,7 @@ impl GuestHeap {
             delta_bytes
         };
 
-        let prev = match memory.grow(&mut *store, Pages(delta_pages)) {
+        let prev = match memory.grow(&mut *store, delta_pages) {
             Ok(prev) => prev,
             Err(_) => {
                 self.budget.uncharge(Pool::WasmLinear, charge);
@@ -588,7 +588,7 @@ impl GuestHeap {
     ) -> Option<()> {
         self.check_base(base_now);
 
-        let start = u64::from(prev.0) * u64::from(WASM_PAGE);
+        let start = u64::from(prev.pages()) * u64::from(WASM_PAGE);
         let len = u64::from(delta_pages) * u64::from(WASM_PAGE);
         // Once the physical grow succeeds its bytes remain resident even if an
         // integrity check prevents this allocator from using the new range.
@@ -845,13 +845,13 @@ pub extern "C" fn napi_host_guest_heap_buffer_finalize(_data: *mut c_void, hint:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wasmer::{AsStoreMut, Memory, MemoryType, Store};
+    use wasmer_engine::{AsStoreMut, Memory, MemoryType, Store};
 
     fn shared_heap(
         store: &mut Store,
         budget: Arc<ResourceBudget>,
-    ) -> (wasmer::Memory, Arc<GuestHeap>) {
-        let ty = MemoryType::new(Pages(64), Some(Pages(2048)), true);
+    ) -> (wasmer_engine::Memory, Arc<GuestHeap>) {
+        let ty = MemoryType::new(64, Some(2048), true).unwrap();
         let memory = Memory::new(&mut *store, ty).expect("create shared memory");
         let heap = {
             let mut store_mut = store.as_store_mut();
@@ -1004,7 +1004,7 @@ mod tests {
                 .alloc(2 * 1024 * 1024 + round * 4096, false)
                 .expect("big alloc");
             offsets.push((big, 2 * 1024 * 1024 + round * 4096));
-            memory.grow(&mut store, Pages(3)).expect("guest-style grow");
+            memory.grow(&mut store, 3).expect("guest-style grow");
         }
         // No two allocations overlap.
         offsets.sort();
@@ -1099,7 +1099,7 @@ mod tests {
     #[test]
     fn allocator_hook_grows_only_under_an_import_of_its_guest() {
         use crate::guest::import::{Cx, import};
-        use wasmer::{Function, Instance, Module, imports};
+        use wasmer_engine::{Function, Instance, Module, imports};
 
         /// Calls `import` as a guest would and returns what it returned.
         fn run(store: &mut Store, import: Function) -> i32 {
@@ -1178,8 +1178,14 @@ mod tests {
         {
             let mut inner = heap.inner.lock().unwrap();
             assert!(
-                heap.finish_claim(&mut inner, Pages(2048), 1, heap.base, charged)
-                    .is_none()
+                heap.finish_claim(
+                    &mut inner,
+                    Pages::try_from(2048).unwrap(),
+                    1,
+                    heap.base,
+                    charged
+                )
+                .is_none()
             );
         }
         assert_eq!(budget.memory_charged(), charged);
@@ -1191,7 +1197,7 @@ mod tests {
     #[test]
     fn prefunds_and_refills() {
         let mut store = Store::default();
-        let ty = MemoryType::new(Pages(64), Some(Pages(2048)), false);
+        let ty = MemoryType::new(64, Some(2048), false).unwrap();
         let memory = Memory::new(&mut store, ty).expect("create owned memory");
         let heap = {
             let mut store_mut = store.as_store_mut();
@@ -1282,7 +1288,7 @@ mod tests {
 
         // The guest grows the memory: the new page is reachable after one
         // lookup, and its last byte is the last one.
-        memory.grow(&mut store, Pages(1)).expect("guest-style grow");
+        memory.grow(&mut store, 1).expect("guest-style grow");
         let regrown = current(&memory, &store).1;
         assert_eq!(regrown, grown + u64::from(WASM_PAGE));
         assert_eq!(
