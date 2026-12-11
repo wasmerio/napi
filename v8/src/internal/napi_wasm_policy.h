@@ -29,6 +29,13 @@ enum class NapiWebAssemblyPolicy : uint32_t {
   // V8's page allocator, outside the guest heap, and no embedder limit charges
   // them. Realms follow their allow_code_gen_wasm option.
   kAllowUnmetered = 1,
+  // V8's WebAssembly with wasm memories and code bounded and charged: the
+  // creating thread's lane must carry wasm accounting (memory caps, code
+  // charges and budget) and the runtime must have been configured with the
+  // wasm engine limits, or creation fails. Realms follow their
+  // allow_code_gen_wasm option, and no context compiles once the env or the
+  // process exhausted its code budget (EdgeV8AdmitWasmCodegen).
+  kAllowMetered = 2,
 };
 
 // Decodes a policy received over the bridge. An unknown value is refused, so a
@@ -39,6 +46,7 @@ inline bool NapiWebAssemblyPolicyFromRaw(uint32_t raw,
   switch (static_cast<NapiWebAssemblyPolicy>(raw)) {
     case NapiWebAssemblyPolicy::kRestricted:
     case NapiWebAssemblyPolicy::kAllowUnmetered:
+    case NapiWebAssemblyPolicy::kAllowMetered:
       *out = static_cast<NapiWebAssemblyPolicy>(raw);
       return true;
   }

@@ -37,6 +37,7 @@
 #include "napi_compat.h"
 #include "node_api.h"
 #include "unofficial_napi_error_utils.h"
+#include "edge_v8_platform.h"
 
 namespace {
 
@@ -1846,7 +1847,10 @@ bool NapiV8AllowWasmCodeGeneration(v8::Local<v8::Context> context,
   // that is ever not so.
   if (agent == nullptr || agent->webassembly_restricted) return false;
   unofficial_napi_realm realm = RealmForContext(context);
-  return realm == nullptr || realm->allow_code_gen_wasm;
+  // A metered env (or the process) that exhausted its code budget is also
+  // refused new compilations; always admitted without wasm accounting.
+  return (realm == nullptr || realm->allow_code_gen_wasm) &&
+         EdgeV8AdmitWasmCodegen();
 }
 
 void NapiV8ApplyPromiseHooksToContextifyContexts(napi_env env) {

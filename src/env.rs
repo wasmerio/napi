@@ -455,7 +455,7 @@ impl NapiEnv {
         let Some(activate) = &self.managed_lane_activator else {
             return Ok(crate::lane::ManagedV8LaneScope::no_lane());
         };
-        if self.host_stopped.load(Ordering::Acquire) {
+        if self.stopped_for_guest() {
             anyhow::bail!("the N-API instance has stopped");
         }
         // Before the embedder starts a lane for an env that can't be made.
@@ -465,10 +465,21 @@ impl NapiEnv {
         if self.managed_lane.is_none() {
             let lane = activate()?;
             // Activation can race a stop, which wins.
-            if self.host_stopped.load(Ordering::Acquire) {
+            if self.stopped_for_guest() {
                 anyhow::bail!("the N-API instance stopped while its V8 lane started");
             }
-            lane.attach_page_accountant(&self.budget);
+            let wasm = match self.webassembly {
+                crate::WasmPolicy::EnabledMetered(limits) => Some(crate::lane::LaneWasm {
+                    limits,
+                    stop: crate::ctx::NapiRuntimeStop {
+                        envs: Arc::downgrade(&self.env_registry),
+                        host_stopped: Arc::clone(&self.host_stopped),
+                        messages: Arc::downgrade(&self.messages),
+                    },
+                }),
+                _ => None,
+            };
+            lane.attach_page_accountant(&self.budget, wasm);
             self.managed_lane = Some(lane);
         }
         let lane = self.managed_lane.as_ref().expect("the lane was set above");
@@ -655,6 +666,19 @@ impl NapiEnv {
 
     pub(crate) fn host_stopped(&self) -> bool {
         self.host_stopped.load(Ordering::Acquire)
+    }
+
+    /// [`Self::host_stopped`] for a guest import about to refuse because of
+    /// the stop: a provider limit behind it reaches the embedder first (see
+    /// [`ResourceBudget::deliver_limits_exceeded`]). Not for use under the
+    /// env registry lock.
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    pub(crate) fn stopped_for_guest(&self) -> bool {
+        let stopped = self.host_stopped();
+        if stopped {
+            self.budget.deliver_limits_exceeded();
+        }
+        stopped
     }
 
     /// Claim one level of guest↔host callback reentrancy. Returns `false` (the
@@ -970,6 +994,11 @@ impl NapiEnv {
 impl Drop for NapiEnv {
     fn drop(&mut self) {
         self.release_envs();
+        // A guest stopped by a provider limit may exit without another
+        // import that reports it (see `stopped_for_guest`); its teardown
+        // does, after the isolates are gone and with no N-API lock held.
+        #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+        self.budget.deliver_limits_exceeded();
     }
 }
 
@@ -1005,6 +1034,49 @@ mod tests {
         // Further release is a no-op.
         env.uncharge_declared_external(MIB);
         assert_eq!(budget.snapshot().v8_external, 0);
+    }
+
+    /// A guest stopped by a provider limit can exit without another import:
+    /// dropping its N-API state still reports the limit.
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    #[test]
+    fn teardown_delivers_pending_limit_reports() {
+        use crate::{NapiLimitExceeded, NapiMemoryAccountant, budget::LimitReport};
+
+        #[derive(Default)]
+        struct Reporter(std::sync::Mutex<Vec<NapiLimitExceeded>>);
+        impl NapiMemoryAccountant for Reporter {
+            fn memory_limit(&self) -> u64 {
+                10 * MIB
+            }
+            fn memory_charged(&self) -> u64 {
+                0
+            }
+            fn try_charge(&self, _bytes: u64) -> bool {
+                true
+            }
+            fn uncharge(&self, _bytes: u64) {}
+            fn limit_exceeded(&self, limit: NapiLimitExceeded) {
+                self.0.lock().unwrap().push(limit);
+            }
+        }
+
+        let reporter = Arc::new(Reporter::default());
+        let budget = ResourceBudget::with_accountant(reporter.clone());
+        let env = NapiEnv::new(
+            Arc::clone(&budget),
+            None,
+            Arc::new(std::sync::Mutex::new(EnvRegistry::default())),
+            Arc::new(AtomicBool::new(true)),
+        );
+        let limit = NapiLimitExceeded::WasmCodeBudget {
+            committed: 2,
+            budget: 1,
+        };
+        budget.queue_limit_exceeded(LimitReport::Exceeded(limit));
+        assert!(reporter.0.lock().unwrap().is_empty());
+        drop(env);
+        assert_eq!(*reporter.0.lock().unwrap(), [limit]);
     }
 
     #[test]
