@@ -63,6 +63,7 @@ extern "C" napi_status snapi_private_configure_guest_runtime(const char* engine_
 // The Rust side encodes `WasmPolicy` with these values (src/ctx.rs).
 static_assert(static_cast<uint32_t>(NapiWebAssemblyPolicy::kRestricted) == 0);
 static_assert(static_cast<uint32_t>(NapiWebAssemblyPolicy::kAllowUnmetered) == 1);
+static_assert(static_cast<uint32_t>(NapiWebAssemblyPolicy::kAllowMetered) == 2);
 
 namespace {
 

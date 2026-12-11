@@ -19,12 +19,54 @@ use std::{
 };
 
 pub const MIB: u64 = 1024 * 1024;
+pub const NAPI_PENDING_EXCEPTION: i32 = 10;
 /// `NapiWebAssemblyPolicy::kRestricted`: no `WebAssembly` at all.
 pub const POLICY_RESTRICTED: u32 = 0;
+/// `NapiWebAssemblyPolicy::kAllowMetered`.
+pub const POLICY_METERED: u32 = 2;
 
 type LaneScope = Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>;
 type LaneLeave = Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool>;
 type LaneSignal = Option<unsafe extern "C" fn(*mut c_void)>;
+
+/// `snapi_v8_wasm_accounting` in `edge_v8_platform.h`.
+#[repr(C)]
+struct WasmAccounting {
+    size: u32,
+    max_memories: u32,
+    max_reserved_bytes: u64,
+    code_budget_bytes: u64,
+    charge_memory: unsafe extern "C" fn(*mut c_void, u64) -> bool,
+    uncharge_memory: unsafe extern "C" fn(*mut c_void, u64),
+    charge_code: unsafe extern "C" fn(*mut c_void, u64) -> bool,
+    uncharge_code: unsafe extern "C" fn(*mut c_void, u64),
+    on_code_limit: unsafe extern "C" fn(*mut c_void, u32, u64, u64),
+}
+
+/// `snapi_v8_wasm_usage` in `edge_v8_platform.h`.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WasmUsage {
+    pub memories: u64,
+    pub reserved_bytes: u64,
+    pub code_bytes: u64,
+}
+
+/// `snapi_v8_wasm_stats` in `edge_v8_platform.h`: process-wide counters,
+/// which other tests of the binary change concurrently.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WasmStats {
+    pub code_committed_bytes: u64,
+    pub code_budget_bytes: u64,
+    pub code_hard_limit_bytes: u64,
+    pub memory_cap_denials: u64,
+    pub codegen_denials: u64,
+    pub code_limit_stops: u64,
+    pub code_decommitted_bytes: u64,
+    pub memory_committed_bytes: u64,
+    pub memories: u64,
+}
 
 unsafe extern "C" {
     fn snapi_bridge_init() -> i32;
@@ -72,6 +114,14 @@ unsafe extern "C" {
         value_out: *mut u32,
     ) -> i32;
     fn snapi_bridge_unofficial_collect_garbage(env: *mut c_void) -> i32;
+    fn snapi_bridge_unofficial_event_loop_checkpoint(
+        env: *mut c_void,
+        mode: i32,
+        has_runnable_work: i32,
+        checkpoint_state: *mut u32,
+    ) -> i32;
+    fn snapi_bridge_unofficial_terminate_execution(env: *mut c_void) -> i32;
+    fn snapi_bridge_unofficial_cancel_terminate_execution(env: *mut c_void) -> i32;
 
     fn snapi_v8_use_managed_runtime() -> bool;
     fn snapi_v8_lane_new(
@@ -92,10 +142,35 @@ unsafe extern "C" {
         uncharge: unsafe extern "C" fn(*mut c_void, u64),
         release: unsafe extern "C" fn(*mut c_void),
     ) -> bool;
+    fn snapi_v8_lane_set_wasm_accounting(
+        handle: *mut c_void,
+        accounting: *const WasmAccounting,
+    ) -> bool;
+    fn snapi_v8_lane_wasm_usage(handle: *mut c_void, out: *mut WasmUsage);
+    fn snapi_v8_wasm_process_stats(out: *mut WasmStats);
+}
+
+/// Per-context wasm caps for [`Lane::metered`].
+#[derive(Clone, Copy, Debug)]
+pub struct Caps {
+    pub max_memories: u32,
+    pub max_reserved_bytes: u64,
+    pub code_budget_bytes: u64,
+}
+
+impl Default for Caps {
+    fn default() -> Self {
+        Self {
+            max_memories: 64,
+            max_reserved_bytes: u64::MAX,
+            code_budget_bytes: 64 * MIB,
+        }
+    }
 }
 
 /// A test accountant with one soft limit over every pool, standing in for
-/// the embedder's.
+/// the embedder's. The code charge is terminal in spirit (it refuses past
+/// the limit) but has no side effects.
 #[derive(Default)]
 pub struct Accountant {
     pub limit: u64,
@@ -103,10 +178,16 @@ pub struct Accountant {
     /// The highest total charge so far.
     pub peak: AtomicU64,
     pub buffers: AtomicU64,
+    pub memory: AtomicU64,
+    pub code: AtomicU64,
+    /// The highest code charge so far.
+    pub peak_code: AtomicU64,
     pub denied: AtomicU64,
     pub released: AtomicBool,
     /// The threads every uncharge ran on.
     pub uncharged_on: Mutex<Vec<thread::ThreadId>>,
+    /// `(reason, committed, limit)` of every code limit reported.
+    pub code_limits: Mutex<Vec<(u32, u64, u64)>>,
 }
 
 impl Accountant {
@@ -118,6 +199,15 @@ impl Accountant {
     }
     pub fn buffers(&self) -> u64 {
         self.buffers.load(Ordering::SeqCst)
+    }
+    pub fn memory(&self) -> u64 {
+        self.memory.load(Ordering::SeqCst)
+    }
+    pub fn code(&self) -> u64 {
+        self.code.load(Ordering::SeqCst)
+    }
+    pub fn peak_code(&self) -> u64 {
+        self.peak_code.load(Ordering::SeqCst)
     }
 
     fn charge(&self, pool: &AtomicU64, bytes: u64) -> bool {
@@ -161,9 +251,43 @@ unsafe extern "C" fn uncharge_buffer(context: *mut c_void, bytes: u64) {
     let a = accountant(context);
     a.uncharge(&a.buffers, bytes)
 }
+unsafe extern "C" fn charge_memory(context: *mut c_void, bytes: u64) -> bool {
+    let a = accountant(context);
+    a.charge(&a.memory, bytes)
+}
+unsafe extern "C" fn uncharge_memory(context: *mut c_void, bytes: u64) {
+    let a = accountant(context);
+    a.uncharge(&a.memory, bytes)
+}
+unsafe extern "C" fn charge_code(context: *mut c_void, bytes: u64) -> bool {
+    let a = accountant(context);
+    let granted = a.charge(&a.code, bytes);
+    a.peak_code.fetch_max(a.code(), Ordering::SeqCst);
+    granted
+}
+unsafe extern "C" fn uncharge_code(context: *mut c_void, bytes: u64) {
+    let a = accountant(context);
+    a.uncharge(&a.code, bytes)
+}
+unsafe extern "C" fn on_code_limit(context: *mut c_void, reason: u32, committed: u64, limit: u64) {
+    accountant(context)
+        .code_limits
+        .lock()
+        .unwrap()
+        .push((reason, committed, limit));
+}
 unsafe extern "C" fn release(context: *mut c_void) {
     let a = unsafe { Arc::from_raw(context.cast::<Accountant>()) };
     assert!(!a.released.swap(true, Ordering::SeqCst));
+}
+
+/// Applies the process-wide engine limits; every test of a binary must use
+/// the same limits, before its first environment.
+pub fn configure_engine(limits: &wasmer_napi::WasmEngineLimits) {
+    // Links the provider's native bridge into the test binary.
+    let _ = wasmer_napi::NapiCtx::default();
+    wasmer_napi::configure_wasm_engine(limits).expect("engine limits");
+    use_managed_runtime();
 }
 
 /// Lanes need V8 in managed mode, as for an embedder's managed imports.
@@ -171,11 +295,21 @@ pub fn use_managed_runtime() {
     assert!(unsafe { snapi_v8_use_managed_runtime() });
 }
 
+/// The process-wide metered WebAssembly counters. Other tests of the binary
+/// run concurrently: only counters that never decrease, or numbers this
+/// test's own live objects bound from below, can be asserted on.
+pub fn process_stats() -> WasmStats {
+    let mut stats = WasmStats::default();
+    unsafe { snapi_v8_wasm_process_stats(&mut stats) };
+    stats
+}
+
 /// An embedder lane with a running worker and an attached accountant.
 pub struct Lane {
     pub handle: *mut c_void,
     pub worker: Option<thread::JoinHandle<()>>,
     pub accountant: Arc<Accountant>,
+    metered: bool,
 }
 
 // The native lane synchronizes its queue and accountant itself.
@@ -201,9 +335,36 @@ impl Lane {
             handle,
             worker: Some(worker),
             accountant,
+            metered: false,
         };
         assert!(lane.attach_page_accountant());
         lane
+    }
+
+    /// A lane that also meters WebAssembly with `caps`; its environments
+    /// are metered.
+    pub fn metered(limit: u64, caps: Caps) -> Self {
+        let mut lane = Self::new(limit);
+        assert!(lane.attach_wasm_accounting(caps));
+        lane.metered = true;
+        lane
+    }
+
+    /// Attaches wasm accounting with `caps`; false if the lane already has
+    /// it.
+    pub fn attach_wasm_accounting(&self, caps: Caps) -> bool {
+        let accounting = WasmAccounting {
+            size: std::mem::size_of::<WasmAccounting>() as u32,
+            max_memories: caps.max_memories,
+            max_reserved_bytes: caps.max_reserved_bytes,
+            code_budget_bytes: caps.code_budget_bytes,
+            charge_memory,
+            uncharge_memory,
+            charge_code,
+            uncharge_code,
+            on_code_limit,
+        };
+        unsafe { snapi_v8_lane_set_wasm_accounting(self.handle, &accounting) }
     }
 
     /// Attaches (another reference to) the lane's accountant; false if the
@@ -231,6 +392,12 @@ impl Lane {
         Bound(unsafe { snapi_v8_lane_swap_current(self.handle) })
     }
 
+    pub fn usage(&self) -> WasmUsage {
+        let mut usage = WasmUsage::default();
+        unsafe { snapi_v8_lane_wasm_usage(self.handle, &mut usage) };
+        usage
+    }
+
     /// Creates an environment with `policy` (environments rebind the lane on
     /// entry), or returns the bridge status.
     pub fn try_env(&self, policy: u32) -> Result<Env, i32> {
@@ -250,8 +417,15 @@ impl Lane {
         }
     }
 
+    /// An environment: metered on a [`Lane::metered`] lane, without
+    /// `WebAssembly` otherwise.
     pub fn env(&self) -> Env {
-        self.try_env(POLICY_RESTRICTED).expect("environment")
+        let policy = if self.metered {
+            POLICY_METERED
+        } else {
+            POLICY_RESTRICTED
+        };
+        self.try_env(policy).expect("environment")
     }
 
     /// Stops the lane and asserts its accountant was released exactly once
@@ -327,6 +501,25 @@ impl Env {
         }
     }
 
+    /// Defines `globalThis.wasmgen` (see `wasmgen.js`).
+    pub fn load_wasmgen(&self) {
+        self.eval(&format!("{WASMGEN}\n''"));
+    }
+
+    pub fn terminate(&self) {
+        assert_eq!(
+            unsafe { snapi_bridge_unofficial_terminate_execution(self.0) },
+            0
+        );
+    }
+
+    pub fn cancel_terminate(&self) {
+        assert_eq!(
+            unsafe { snapi_bridge_unofficial_cancel_terminate_execution(self.0) },
+            0
+        );
+    }
+
     pub fn release(self) {
         assert_eq!(unsafe { snapi_bridge_unofficial_release_env(self.0) }, 0);
     }
@@ -372,6 +565,24 @@ impl Env {
         }
     }
 
+    /// Runs event-loop checkpoints, as an embedder's loop turns do, until
+    /// one runs no V8 foreground task: tasks posted for the environment (wasm
+    /// code GC, compile finalization) run only there, one per checkpoint.
+    pub fn checkpoint(&self) {
+        /// `unofficial_napi_event_loop_checkpoint_state_host_tasks_admitted`.
+        const TASK_RAN: u32 = 1 << 1;
+        for _ in 0..1000 {
+            let mut state = 0;
+            assert_eq!(
+                unsafe { snapi_bridge_unofficial_event_loop_checkpoint(self.0, 1, 0, &mut state) },
+                0
+            );
+            if state & TASK_RAN == 0 {
+                return;
+            }
+        }
+    }
+
     /// Collects garbage until `done` holds (the sweeper may finish on the lane).
     pub fn gc_until(&self, done: impl Fn() -> bool) -> bool {
         for _ in 0..200 {
@@ -394,3 +605,6 @@ pub fn outcome(expr: &str) -> String {
         "(() => {{ try {{ {expr}; return 'ok'; }} catch (e) {{ return e.constructor.name; }} }})()"
     )
 }
+
+/// Defines `globalThis.wasmgen` with module builders, see `wasmgen.js`.
+pub const WASMGEN: &str = include_str!("wasmgen.js");

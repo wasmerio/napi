@@ -30,7 +30,7 @@ extern "C" void napi_host_guest_heap_release(void* ctx) {
 #include <v8.h>
 
 // Provider-private env creation with the embedder's WebAssembly policy
-// (NapiWebAssemblyPolicy: 0 restricted, 1 unmetered) and resource limits
+// (NapiWebAssemblyPolicy: 0 restricted, 1 unmetered, 2 metered) and resource limits
 // (nonzero: a budgeted or managed application).
 extern "C" napi_status snapi_private_create_env(
     int32_t module_api_version,
@@ -163,6 +163,7 @@ namespace {
 
 constexpr uint32_t kWebAssemblyRestricted = 0;
 constexpr uint32_t kWebAssemblyAllowUnmetered = 1;
+constexpr uint32_t kWebAssemblyAllowMetered = 2;
 
 // Compiles (module (func (export "add") (param i32 i32) (result i32)
 // local.get 0 local.get 1 i32.add)) with the JS API, which asks the isolate's
@@ -218,23 +219,35 @@ bool CompilesWasmInForeignContext() {
 
 }  // namespace
 
-TEST_F(Test21General, UnknownWebAssemblyPolicyIsRefusedAfterTakingTheGuestHeap) {
-  unofficial_napi_env_create_options options{};
-  InitializeTestEnvCreateOptions(&options);
-  int guest_heap_marker = 0;
-  options.guest_heap = reinterpret_cast<unofficial_napi_guest_heap>(&guest_heap_marker);
+TEST_F(Test21General, RefusedWebAssemblyPoliciesReleaseTheGuestHeap) {
+  struct Case {
+    uint32_t policy;
+    napi_status status;
+  };
+  const Case cases[] = {
+      {UINT32_MAX, napi_invalid_arg},
+      // This native caller has no managed lane or engine limits.
+      {kWebAssemblyAllowMetered, napi_generic_failure},
+  };
+  for (const Case& test_case : cases) {
+    SCOPED_TRACE(test_case.policy);
+    unofficial_napi_env_create_options options{};
+    InitializeTestEnvCreateOptions(&options);
+    int guest_heap_marker = 0;
+    options.guest_heap = reinterpret_cast<unofficial_napi_guest_heap>(&guest_heap_marker);
 
-  g_guest_heap_release_calls = 0;
-  g_last_released_guest_heap_ctx = nullptr;
-  napi_env env = nullptr;
-  unofficial_napi_env_owner owner = nullptr;
-  EXPECT_EQ(snapi_private_create_env(NAPI_TEST_MODULE_API_VERSION, &options,
-                                     kWebAssemblyAllowUnmetered + 1, 0, &env, &owner),
-            napi_invalid_arg);
-  EXPECT_EQ(env, nullptr);
-  EXPECT_EQ(owner, nullptr);
-  EXPECT_EQ(g_guest_heap_release_calls, 1);
-  EXPECT_EQ(g_last_released_guest_heap_ctx, options.guest_heap);
+    g_guest_heap_release_calls = 0;
+    g_last_released_guest_heap_ctx = nullptr;
+    napi_env env = nullptr;
+    unofficial_napi_env_owner owner = nullptr;
+    EXPECT_EQ(snapi_private_create_env(NAPI_TEST_MODULE_API_VERSION, &options,
+                                       test_case.policy, 0, &env, &owner),
+              test_case.status);
+    EXPECT_EQ(env, nullptr);
+    EXPECT_EQ(owner, nullptr);
+    EXPECT_EQ(g_guest_heap_release_calls, 1);
+    EXPECT_EQ(g_last_released_guest_heap_ctx, options.guest_heap);
+  }
 }
 
 TEST_F(Test21General, WebAssemblyPolicyDecidesWebAssemblyInTheEnv) {
