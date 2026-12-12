@@ -26,6 +26,7 @@ const LIMIT_BUDGET: u32 = 1;
 const LIMIT_MEMORY: u32 = 2;
 
 unsafe extern "C" {
+    fn snapi_v8_test_code_detach_regions_visited() -> usize;
     fn snapi_v8_test_code_reserve(length: usize) -> *mut std::ffi::c_void;
     fn snapi_v8_test_code_commit(
         address: *mut std::ffi::c_void,
@@ -596,8 +597,20 @@ fn code_spans_follow_the_committing_context() {
     );
     // Cumulative: other tests' decommits can only add to it.
     assert!(process_stats().code_decommitted_bytes - decommitted >= 2 * PAGE as u64);
+    // With code live, deleting a lane without wasm accounting should still
+    // skip the code-space walk.
+    let visited = unsafe { snapi_v8_test_code_detach_regions_visited() };
+    Lane::new(MIB).finish();
+    assert_eq!(
+        unsafe { snapi_v8_test_code_detach_regions_visited() },
+        visited
+    );
+
     // B's teardown returns what B still holds in the surviving space.
+    let b_accountant = Arc::clone(&b.accountant);
     b.finish();
+    assert!(unsafe { snapi_v8_test_code_detach_regions_visited() } > visited);
+    assert_eq!(b_accountant.code(), 0);
     assert_eq!(a.accountant.code(), PAGE as u64);
     assert!(unsafe { snapi_v8_test_page_free(region, 16 * PAGE) });
     a.finish();
