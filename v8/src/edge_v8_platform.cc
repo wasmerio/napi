@@ -382,6 +382,8 @@ class BackgroundLane {
 
 thread_local BackgroundLane* current_background_lane = nullptr;
 thread_local int page_attribution_pause_depth = 0;
+// Native test probe for the number of regions visited during lane teardown.
+thread_local size_t code_detach_regions_visited = 0;
 // Tasks V8 posted to lanes through PostDelayedTaskOnWorkerThread (a test hook).
 std::atomic<uint64_t> lane_delayed_worker_posts{0};
 // Worker tasks run by the standalone pool, and those dropped because no lane
@@ -498,6 +500,7 @@ class MeteringPageAllocator final : public v8::PageAllocator {
       if (it != regions_.end()) {
         region = std::move(it->second);
         regions_.erase(it);
+        if (region->kind == RegionKind::kWasmCode) code_regions_.erase(region->base);
         tracked_regions_.fetch_sub(1, std::memory_order_release);
       }
     }
@@ -618,15 +621,17 @@ class MeteringPageAllocator final : public v8::PageAllocator {
   // leaves those ranges uncharged.
   void DetachCodeOwner(const PageAccountant* accountant) {
     std::vector<std::shared_ptr<Region>> code_regions;
+    size_t visited = 0;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      for (auto& entry : regions_) {
-        if (entry.second->kind == RegionKind::kWasmCode) {
-          code_regions.push_back(entry.second);
-        }
+      code_regions.reserve(code_regions_.size());
+      for (const auto& entry : code_regions_) {
+        ++visited;
+        code_regions.push_back(entry.second);
       }
     }
-    for (auto& region : code_regions) {
+    code_detach_regions_visited += visited;
+    for (const auto& region : code_regions) {
       std::lock_guard<std::mutex> lock(region->mutex);
       ReleaseOwnerSpans(*region, accountant);
     }
@@ -677,7 +682,17 @@ class MeteringPageAllocator final : public v8::PageAllocator {
         region->accountant = accountant;
       }
       std::lock_guard<std::mutex> lock(mutex_);
-      if (!regions_.emplace(base, std::move(region)).second) return false;
+      auto [entry, inserted] = regions_.emplace(base, std::move(region));
+      if (!inserted) return false;
+      if (kind == RegionKind::kWasmCode) {
+        try {
+          code_regions_.emplace(base, entry->second);
+        } catch (const std::bad_alloc&) {
+          // A code space must be in both tables before commits can charge it.
+          regions_.erase(entry);
+          return false;
+        }
+      }
       tracked_regions_.fetch_add(1, std::memory_order_release);
       return true;
     } catch (const std::bad_alloc&) {
@@ -961,6 +976,8 @@ class MeteringPageAllocator final : public v8::PageAllocator {
   std::atomic<uintptr_t> excluded_end_[kMaxExcluded] = {};
   std::mutex mutex_;
   std::map<uintptr_t, std::shared_ptr<Region>> regions_;
+  // The code subset of regions_, maintained under the same mutex.
+  std::map<uintptr_t, std::shared_ptr<Region>> code_regions_;
 };
 
 std::atomic<MeteringPageAllocator*> g_metering_page_allocator{nullptr};
@@ -1076,8 +1093,10 @@ extern "C" void snapi_v8_lane_delete(void* handle) {
   if (lane == nullptr) return;
   if (std::shared_ptr<PageAccountant> accountant = lane->page_accountant()) {
     accountant->MarkLaneGone();
-    if (auto* allocator = g_metering_page_allocator.load(std::memory_order_acquire)) {
-      allocator->DetachCodeOwner(accountant.get());
+    if (accountant->has_wasm()) {
+      if (auto* allocator = g_metering_page_allocator.load(std::memory_order_acquire)) {
+        allocator->DetachCodeOwner(accountant.get());
+      }
     }
   }
   delete lane;
@@ -1234,6 +1253,10 @@ extern "C" bool snapi_v8_test_page_set_permissions(void* address, size_t length,
   v8::PageAllocator* target = metered ? allocator : allocator->inner();
   return target->SetPermissions(address, length,
                                 static_cast<v8::PageAllocator::Permission>(access));
+}
+
+extern "C" size_t snapi_v8_test_code_detach_regions_visited() {
+  return code_detach_regions_visited;
 }
 
 extern "C" void* snapi_v8_test_code_reserve(size_t length) {

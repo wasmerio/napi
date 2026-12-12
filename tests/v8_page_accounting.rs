@@ -18,13 +18,14 @@ use std::{
 };
 
 mod v8_lane;
-use v8_lane::{Env, Lane, MIB, outcome};
+use v8_lane::{Caps, Env, Lane, MIB, outcome};
 
 const NO_ACCESS: i32 = 0;
 const READ_WRITE: i32 = 2;
 
 unsafe extern "C" {
     fn snapi_v8_page_charge_denials() -> u64;
+    fn snapi_v8_test_code_detach_regions_visited() -> usize;
     fn snapi_v8_unattributed_page_reservations() -> u64;
     fn snapi_v8_standalone_pool_created() -> bool;
     fn snapi_v8_test_page_reserve(
@@ -116,6 +117,23 @@ fn many_buffers_are_charged_and_released_on_teardown() {
          } ''",
     );
     assert_eq!(acct.charged(), 512 * 64 * 1024);
+
+    // Keep the regions live while deleting unrelated lanes in a process
+    // without wasm code metering. Even attaching wasm accounting should
+    // cause no region visits here.
+    let visited = unsafe { snapi_v8_test_code_detach_regions_visited() };
+    Lane::new(MIB).finish();
+    assert_eq!(
+        unsafe { snapi_v8_test_code_detach_regions_visited() },
+        visited
+    );
+    Lane::metered(MIB, Caps::default()).finish();
+    assert_eq!(
+        unsafe { snapi_v8_test_code_detach_regions_visited() },
+        visited
+    );
+    assert_eq!(acct.charged(), 512 * 64 * 1024);
+
     env.release();
     assert_eq!(acct.charged(), 0);
     lane.finish();
