@@ -20,6 +20,7 @@ on:
       - "tests/guest_*.rs"
       - "tests/v8_page_accounting.rs"
       - "tests/v8_lane/**"
+      - "tests/v8_wasm_*.rs"
       - "tests/wat_guest/**"
       - "v8/**"
   pull_request:
@@ -39,6 +40,7 @@ on:
       - "tests/guest_*.rs"
       - "tests/v8_page_accounting.rs"
       - "tests/v8_lane/**"
+      - "tests/v8_wasm_*.rs"
       - "tests/wat_guest/**"
       - "v8/**"
   workflow_dispatch:
@@ -116,3 +118,8 @@ jobs:
 
       - name: Test V8 page accounting
         run: ./cargo-standalone.sh test --locked --test v8_page_accounting
+
+      - name: Test V8 WebAssembly metering
+        run: >-
+          ./cargo-standalone.sh test --locked
+          --test v8_wasm_metering --test v8_wasm_process_budget --test v8_wasm_tiering
