@@ -116,7 +116,7 @@ const ENV_IMPORTS: [&str; 7] = [
 
 /// How many names [`is_known_extension_import`] accepts.
 #[cfg(test)]
-const EXTENSION_IMPORTS: usize = 81;
+const EXTENSION_IMPORTS: usize = 82;
 
 #[cfg(all(test, not(all(target_arch = "wasm32", feature = "js"))))]
 mod tests {
