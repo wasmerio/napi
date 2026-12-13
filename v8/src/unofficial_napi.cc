@@ -78,13 +78,19 @@ v8::ModifyCodeGenerationFromStringsResult TrustedCodeGeneration(
   v8::ModifyCodeGenerationFromStringsResult result;
   v8::Local<v8::String> trusted;
   if (TrustedScriptSource(context, source).ToLocal(&trusted)) {
-    result.codegen_allowed = context->IsCodeGenerationFromStringsAllowed();
+    result.codegen_allowed = context->IsCodeGenerationFromStringsAllowed() ||
+                             NapiV8CheckCodeGeneration(context, "trusted-eval", trusted);
     if (result.codegen_allowed) result.modified_source = trusted;
-  } else {
+  } else if (!source->IsString()) {
     // eval(non-string) must return its argument unchanged, including when
     // string codegen is disabled. Never stringify an unbranded object here.
-    result.codegen_allowed = !source->IsString() ||
-                             context->IsCodeGenerationFromStringsAllowed();
+    result.codegen_allowed = true;
+  } else {
+    // A restricted realm may allow this source through its browser CSP check
+    // (for example, a report-only policy). Preserve V8's native source path.
+    result.codegen_allowed = context->IsCodeGenerationFromStringsAllowed() ||
+                             NapiV8CheckCodeGeneration(context, "eval", source.As<v8::String>());
+    if (result.codegen_allowed) result.modified_source = source.As<v8::String>();
   }
   return result;
 }
@@ -2373,6 +2379,16 @@ napi_status NapiV8MessageSharesRange(unofficial_napi_message message,
   return napi_ok;
 }
 
+// Share the hook with TrustedScript. An embedder that subsequently installs
+// its own hook retains ownership even when another realm sets its policy.
+void NapiV8EnsureCodeGenerationHook(napi_env env) {
+  if (!env->agent->trusted_script_key.IsEmpty()) return;
+  auto* isolate = env->isolate;
+  env->agent->trusted_script_key.Reset(isolate, v8::Private::New(isolate,
+      v8::String::NewFromUtf8Literal(isolate, "TrustedScript source")));
+  isolate->SetModifyCodeGenerationFromStringsCallback(TrustedCodeGeneration);
+}
+
 extern "C" {
 
 int snapi_v8_configure_wasm_engine(const snapi_v8_wasm_engine_config* config) {
@@ -3348,17 +3364,8 @@ napi_status NAPI_CDECL unofficial_napi_create_trusted_script(
   } else {
     shape = env->agent->trusted_script_template.Get(isolate);
   }
-  const bool first_on_isolate = env->agent->trusted_script_key.IsEmpty();
-  if (first_on_isolate) {
-    env->agent->trusted_script_key.Reset(isolate, v8::Private::New(isolate,
-        v8::String::NewFromUtf8Literal(isolate, "TrustedScript source")));
-  }
+  NapiV8EnsureCodeGenerationHook(env);
   auto key = env->agent->trusted_script_key.Get(isolate);
-  // Install the hook once per isolate, with its brand. A hook the embedder
-  // installs afterwards replaces it, and is not overwritten here again.
-  if (first_on_isolate) {
-    isolate->SetModifyCodeGenerationFromStringsCallback(TrustedCodeGeneration);
-  }
   v8::Local<v8::Object> object;
   if (!shape->NewInstance(context).ToLocal(&object) ||
       !object->SetPrivate(context, key, raw_source).FromMaybe(false))
