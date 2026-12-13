@@ -890,6 +890,24 @@ function wasmerNapiSyncGlobalScope(context, snapshot) {
   });
   return context.scope;
 }
+// Concise methods have no [[Construct]]. Let the engine supply the name,
+// including for Symbol keys. Preserve the caller's arguments even for an
+// accessor obtained via getOwnPropertyDescriptor and invoked explicitly.
+const wasmerNapiApplyMethod = Reflect.apply;
+export function wasmer_napi_property_callback(fn, key, prefix) {
+  const method = { [key](...args) { return wasmerNapiApplyMethod(fn, this, args); } }[key];
+  if (prefix) {
+    wasmerNapiDefineProperty(method, 'name', {
+      __proto__: null, value: prefix + method.name, configurable: true,
+    });
+    if (prefix === 'set ') {
+      wasmerNapiDefineProperty(method, 'length', {
+        __proto__: null, value: 1, configurable: true,
+      });
+    }
+  }
+  return method;
+}
 const wasmerNapiDefineProperty = Object.defineProperty;
 // `realm` is the context of the realm the function belongs to, undefined for
 // the env's own. Only the returned function holds it, so a realm whose only
@@ -1939,6 +1957,7 @@ export function wasmer_napi_create_serdes_binding() {
 }
 "#)]
 extern "C" {
+    fn wasmer_napi_property_callback(callback: &JsValue, key: &JsValue, prefix: &str) -> JsValue;
     fn wasmer_napi_make_callback(
         context: &JsValue,
         dispatch: &Function,
@@ -8284,7 +8303,7 @@ unsafe fn define_properties_impl(
         );
 
         let callback_name = key.as_string().unwrap_or_default();
-        let callback = |reg: u32| -> Result<JsValue, i32> {
+        let callback = |reg: u32, prefix: &str| -> Result<JsValue, i32> {
             if reg == 0 {
                 return Err(NAPI_INVALID_ARG);
             }
@@ -8303,7 +8322,13 @@ unsafe fn define_properties_impl(
                 return Err(status);
             }
             let state = unsafe { env_mut(env) }?;
-            state.agent.get(id).cloned().ok_or(NAPI_INVALID_ARG)
+            let function = state.agent.get(id).ok_or(NAPI_INVALID_ARG)?;
+            // Match unofficial_napi_non_constructible in js_native_api_types.h.
+            const NON_CONSTRUCTIBLE: i32 = 1 << 11;
+            if attrs & NON_CONSTRUCTIBLE == 0 {
+                return Ok(function.clone());
+            }
+            Ok(wasmer_napi_property_callback(function, &key, prefix))
         };
 
         match property_type {
@@ -8330,7 +8355,7 @@ unsafe fn define_properties_impl(
                 } else {
                     unsafe { *method_regs.add(index) }
                 };
-                let Ok(value) = callback(reg) else {
+                let Ok(value) = callback(reg, "") else {
                     return NAPI_INVALID_ARG;
                 };
                 let _ = Reflect::set(&descriptor, &JsValue::from_str("value"), &value);
@@ -8346,7 +8371,7 @@ unsafe fn define_properties_impl(
                 } else {
                     unsafe { *getter_regs.add(index) }
                 };
-                let Ok(getter) = callback(reg) else {
+                let Ok(getter) = callback(reg, "get ") else {
                     return NAPI_INVALID_ARG;
                 };
                 let _ = Reflect::set(&descriptor, &JsValue::from_str("get"), &getter);
@@ -8357,7 +8382,7 @@ unsafe fn define_properties_impl(
                 } else {
                     unsafe { *setter_regs.add(index) }
                 };
-                let Ok(setter) = callback(reg) else {
+                let Ok(setter) = callback(reg, "set ") else {
                     return NAPI_INVALID_ARG;
                 };
                 let _ = Reflect::set(&descriptor, &JsValue::from_str("set"), &setter);
@@ -8368,10 +8393,10 @@ unsafe fn define_properties_impl(
                 } else {
                     unsafe { *getter_regs.add(index) }
                 };
-                let Ok(getter) = callback(reg) else {
+                let Ok(getter) = callback(reg, "get ") else {
                     return NAPI_INVALID_ARG;
                 };
-                let Ok(setter) = callback(reg | 0x8000_0000) else {
+                let Ok(setter) = callback(reg | 0x8000_0000, "set ") else {
                     return NAPI_INVALID_ARG;
                 };
                 let _ = Reflect::set(&descriptor, &JsValue::from_str("get"), &getter);

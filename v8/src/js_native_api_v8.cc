@@ -2367,6 +2367,31 @@ napi_status NAPI_CDECL napi_escape_handle(napi_env env,
   return napi_v8_clear_last_error(env);
 }
 
+static napi_status CreateCallbackFunction(napi_env env,
+                                          v8::Local<v8::String> name,
+                                          napi_callback cb,
+                                          void* data,
+                                          napi_value* result,
+                                          v8::ConstructorBehavior behavior,
+                                          int arity) {
+  auto* payload = env->allocate<napi_callback_payload__>(env, cb, data, env->current_realm());
+  if (payload == nullptr) return napi_generic_failure;
+
+  v8::Local<v8::External> payloadValue =
+      v8::External::New(env->isolate, payload, v8::kExternalPointerTypeTagDefault);
+  v8::Local<v8::Context> context = env->context();
+
+  v8::MaybeLocal<v8::Function> maybeFn = v8::Function::New(
+      context, FunctionTrampoline, payloadValue, arity, behavior);
+  v8::Local<v8::Function> fn;
+  if (!maybeFn.ToLocal(&fn)) return napi_generic_failure;
+  if (!name.IsEmpty()) fn->SetName(name);
+
+  *result = napi_v8_wrap_value(env, fn);
+  if (*result == nullptr) return napi_generic_failure;
+  return napi_v8_clear_last_error(env);
+}
+
 napi_status NAPI_CDECL napi_create_function(napi_env env,
                                             const char* utf8name,
                                             size_t length,
@@ -2384,13 +2409,6 @@ napi_status NAPI_CDECL napi_create_function(napi_env env,
       length > static_cast<size_t>(INT_MAX)) {
     return napi_v8_set_last_error(env, napi_invalid_arg, "Invalid argument");
   }
-  auto* payload = env->allocate<napi_callback_payload__>(env, cb, data, env->current_realm());
-  if (payload == nullptr) return napi_generic_failure;
-
-  v8::Local<v8::External> payloadValue =
-      v8::External::New(env->isolate, payload, v8::kExternalPointerTypeTagDefault);
-  v8::Local<v8::Context> context = env->context();
-
   v8::Local<v8::String> name;
   if (utf8name != nullptr) {
     const int v8Length =
@@ -2399,16 +2417,38 @@ napi_status NAPI_CDECL napi_create_function(napi_env env,
         v8::String::NewFromUtf8(env->isolate, utf8name, v8::NewStringType::kNormal, v8Length);
     if (!maybeName.ToLocal(&name)) return napi_generic_failure;
   }
+  return CreateCallbackFunction(env, name, cb, data, result, v8::ConstructorBehavior::kAllow, 0);
+}
 
-  v8::MaybeLocal<v8::Function> maybeFn = v8::Function::New(
-      context, FunctionTrampoline, payloadValue);
-  v8::Local<v8::Function> fn;
-  if (!maybeFn.ToLocal(&fn)) return napi_generic_failure;
-  if (!name.IsEmpty()) fn->SetName(name);
+// Use the already resolved key, including descriptors that supplied a
+// napi_value instead of a C string. Methods do not have [[Construct]].
+static napi_status CreatePropertyCallback(napi_env env, const napi_property_descriptor& desc,
+                                          v8::Local<v8::Name> key,
+                                          const char* prefix, int arity, napi_callback cb,
+                                          void* data, napi_value* result) {
+  if (!(desc.attributes & unofficial_napi_non_constructible))
+    return napi_create_function(env, desc.utf8name, NAPI_AUTO_LENGTH, cb, data, result);
 
-  *result = napi_v8_wrap_value(env, fn);
-  if (*result == nullptr) return napi_generic_failure;
-  return napi_v8_clear_last_error(env);
+  auto* isolate = env->isolate;
+  v8::Local<v8::String> name;
+  if (key->IsSymbol()) {
+    auto description = key.As<v8::Symbol>()->Description(isolate);
+    name = v8::String::Empty(isolate);
+    if (description->IsString()) {
+      if (description.As<v8::String>()->Length() > v8::String::kMaxLength - 2)
+        return napi_invalid_arg;
+      name = v8::String::Concat(isolate, v8::String::NewFromUtf8Literal(isolate, "["),
+                                description.As<v8::String>());
+      name = v8::String::Concat(isolate, name, v8::String::NewFromUtf8Literal(isolate, "]"));
+    }
+  } else {
+    name = key.As<v8::String>();
+  }
+  if (prefix != nullptr) {
+    if (name->Length() > v8::String::kMaxLength - 4) return napi_invalid_arg;
+    name = v8::String::Concat(isolate, v8::String::NewFromUtf8(isolate, prefix).ToLocalChecked(), name);
+  }
+  return CreateCallbackFunction(env, name, cb, data, result, v8::ConstructorBehavior::kThrow, arity);
 }
 
 napi_status NAPI_CDECL napi_define_class(napi_env env,
@@ -2493,8 +2533,8 @@ napi_status NAPI_CDECL napi_define_class(napi_env env,
 
     if (desc.method != nullptr) {
       napi_value fnValue = nullptr;
-      status = napi_create_function(
-          env, desc.utf8name, NAPI_AUTO_LENGTH, desc.method, desc.data, &fnValue);
+      status = CreatePropertyCallback(
+          env, desc, key, nullptr, 0, desc.method, desc.data, &fnValue);
       if (status != napi_ok) return status;
       if (!target->DefineOwnProperty(
                context,
@@ -2512,15 +2552,15 @@ napi_status NAPI_CDECL napi_define_class(napi_env env,
       v8::Local<v8::Function> setter_fn;
       if (desc.getter != nullptr) {
         napi_value getter_value = nullptr;
-        status = napi_create_function(
-            env, desc.utf8name, NAPI_AUTO_LENGTH, desc.getter, desc.data, &getter_value);
+        status = CreatePropertyCallback(
+            env, desc, key, "get ", 0, desc.getter, desc.data, &getter_value);
         if (status != napi_ok) return status;
         getter_fn = napi_v8_unwrap_value(getter_value).As<v8::Function>();
       }
       if (desc.setter != nullptr) {
         napi_value setter_value = nullptr;
-        status = napi_create_function(
-            env, desc.utf8name, NAPI_AUTO_LENGTH, desc.setter, desc.data, &setter_value);
+        status = CreatePropertyCallback(
+            env, desc, key, "set ", 1, desc.setter, desc.data, &setter_value);
         if (status != napi_ok) return status;
         setter_fn = napi_v8_unwrap_value(setter_value).As<v8::Function>();
       }
@@ -2645,8 +2685,8 @@ napi_status NAPI_CDECL napi_define_properties(
 
     if (desc.method != nullptr) {
       napi_value fnValue = nullptr;
-      napi_status status = napi_create_function(
-          env, desc.utf8name, NAPI_AUTO_LENGTH, desc.method, desc.data, &fnValue);
+      napi_status status = CreatePropertyCallback(
+          env, desc, key, nullptr, 0, desc.method, desc.data, &fnValue);
       if (status != napi_ok) return status;
       if (!target->DefineOwnProperty(
                context,
@@ -2665,15 +2705,15 @@ napi_status NAPI_CDECL napi_define_properties(
       v8::Local<v8::Function> setter_fn;
       if (desc.getter != nullptr) {
         napi_value getter_value = nullptr;
-        status = napi_create_function(
-            env, desc.utf8name, NAPI_AUTO_LENGTH, desc.getter, desc.data, &getter_value);
+        status = CreatePropertyCallback(
+            env, desc, key, "get ", 0, desc.getter, desc.data, &getter_value);
         if (status != napi_ok) return status;
         getter_fn = napi_v8_unwrap_value(getter_value).As<v8::Function>();
       }
       if (desc.setter != nullptr) {
         napi_value setter_value = nullptr;
-        status = napi_create_function(
-            env, desc.utf8name, NAPI_AUTO_LENGTH, desc.setter, desc.data, &setter_value);
+        status = CreatePropertyCallback(
+            env, desc, key, "set ", 1, desc.setter, desc.data, &setter_value);
         if (status != napi_ok) return status;
         setter_fn = napi_v8_unwrap_value(setter_value).As<v8::Function>();
       }

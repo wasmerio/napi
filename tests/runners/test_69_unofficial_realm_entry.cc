@@ -1420,3 +1420,40 @@ TEST_F(Test69UnofficialRealmEntry, TypedArraysComeFromTheRealmsIntrinsics) {
                               "})()")),
             "true,1,4,true,2,true,true,0");
 }
+
+#if defined(NAPI_TEST_ENGINE_V8)
+TEST_F(Test69UnofficialRealmEntry, PropertyCallbacksAreNotConstructors) {
+  EnvScope s(runtime_.get());
+  napi_value global = Global(s.env), ctor = nullptr, plain = nullptr, symbol = nullptr;
+  ASSERT_EQ(napi_create_symbol(s.env, Str(s.env, "token"), &symbol), napi_ok);
+  const napi_property_descriptor members[] = {
+      {nullptr, Str(s.env, "method"), ReturnThis, nullptr, nullptr, nullptr, unofficial_napi_non_constructible, nullptr},
+      {"value", nullptr, nullptr, ReturnThis, ReturnThis, nullptr, unofficial_napi_non_constructible, nullptr},
+      {nullptr, symbol, ReturnThis, nullptr, nullptr, nullptr,
+       static_cast<napi_property_attributes>(napi_static | unofficial_napi_non_constructible), nullptr},
+  };
+  ASSERT_EQ(napi_define_class(s.env, "Example", NAPI_AUTO_LENGTH, ReturnThis, nullptr,
+                              3, members, &ctor), napi_ok);
+  ASSERT_EQ(napi_create_object(s.env, &plain), napi_ok);
+  ASSERT_EQ(napi_define_properties(s.env, plain, 1, members), napi_ok);
+  ASSERT_EQ(napi_set_named_property(s.env, global, "Example", ctor), napi_ok);
+  ASSERT_EQ(napi_set_named_property(s.env, global, "plain", plain), napi_ok);
+  ASSERT_EQ(napi_set_named_property(s.env, global, "token", symbol), napi_ok);
+  auto result = RunIn(s.env, nullptr, R"JS(
+    (() => {
+      const instance = new Example();
+      const {get, set} = Object.getOwnPropertyDescriptor(Example.prototype, 'value');
+      const methods = [instance.method, Example[token], get, set, plain.method];
+      for (const method of methods) {
+        if ('prototype' in method || method.call(instance) !== instance) return 'receiver';
+        try { new method(); return 'constructed'; } catch (e) {
+          if (!(e instanceof TypeError)) return 'exception';
+        }
+      }
+      return methods.map(fn => fn.name + '/' + fn.length).join(',');
+    })()
+  )JS");
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(Utf8(s.env, result), "method/0,[token]/0,get value/0,set value/1,method/0");
+}
+#endif

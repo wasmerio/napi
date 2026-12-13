@@ -85,6 +85,11 @@ typedef enum {
   // from instance properties. Ignored by napi_define_properties.
   napi_static = 1 << 10,
 
+  // Wasmer extension (V8 and host JS). Descriptor methods and accessors
+  // are callable but cannot be used with new. Without this opt-in an addon
+  // can still export a constructor through napi_define_properties.
+  unofficial_napi_non_constructible = 1 << 11,
+
 #if NAPI_VERSION >= 8
   // Default for class methods.
   napi_default_method = napi_writable | napi_configurable,

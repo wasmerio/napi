@@ -461,3 +461,21 @@ test('closed virtual contexts and their guest buffers are collectible', async ()
   // WeakRef creation job before collecting its targets.
   await assertCollected(releasedGuestBufferReferences());
 });
+
+test('descriptor callbacks preserve the key, receiver and argument list without construction', () => {
+  const receiver = {};
+  for (const [key, name] of [['item', 'item'], [Symbol('item'), '[item]'], [Symbol(), '']]) {
+    for (const prefix of ['', 'get ', 'set ']) {
+      const fn = runtime.wasmer_napi_property_callback(function (...args) {
+        assert.equal(this, receiver);
+        assert.equal(new.target, undefined);
+        return args;
+      }, key, prefix);
+      assert.equal(fn.name, prefix + name);
+      assert.equal(fn.length, prefix === 'set ' ? 1 : 0);
+      assert.equal(Object.hasOwn(fn, 'prototype'), false);
+      assert.throws(() => Reflect.construct(fn, []), TypeError);
+      assert.deepEqual(fn.call(receiver, 1, 2), [1, 2]);
+    }
+  }
+});
