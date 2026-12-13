@@ -302,3 +302,28 @@ test('guest code run from a drain is bracketed in a native realm only', () => {
   ordinary.api.wasmer_napi_native_realm_enter();
   ordinary.api.wasmer_napi_native_realm_leave();
 });
+
+test('retiring a native frame unlinks it before cleanup, only once', () => {
+  let releases = 0;
+  let duringCleanup;
+  const { api } = load(true, {
+    createRealm: () => ({
+      global: {}, evaluate() {}, binding() {}, compileFunction() {},
+      dispose() {
+        releases++;
+        duringCleanup = api.wasmer_napi_realm_context(registry, first);
+        api.wasmer_napi_discard_realm(registry, first, context);
+      },
+    }),
+  });
+  api.wasmer_napi_create_global_context();
+  const registry = api.wasmer_napi_create_realm_registry();
+  const first = api.wasmer_napi_create_realm_context(registry, null);
+  const second = api.wasmer_napi_create_realm_context(registry, null);
+  const context = api.wasmer_napi_realm_context(registry, first);
+  api.wasmer_napi_discard_realm(registry, first, context);
+  assert.equal(releases, 1);
+  assert.equal(duringCleanup, undefined);
+  assert.equal(api.wasmer_napi_realm_context(registry, first), undefined);
+  assert.equal(api.wasmer_napi_is_native_frame(api.wasmer_napi_realm_context(registry, second)), true);
+});

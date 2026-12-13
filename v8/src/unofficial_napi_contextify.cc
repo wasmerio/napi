@@ -99,6 +99,32 @@ std::mutex g_module_wrap_mu;
 std::unordered_map<napi_env, ModuleWrapBindingState> g_module_wrap_states;
 std::unordered_set<napi_env> g_module_wrap_cleanup_hooks;
 
+constexpr size_t kMaxRetainedScripts = 4096;
+RetainedScripts* RetainedScriptsFor(napi_env env,
+                                    v8::Local<v8::Symbol> host,
+                                    int32_t line_offset,
+                                    int32_t column_offset) {
+  if (host.IsEmpty() || line_offset != 0 || column_offset != 0) return nullptr;
+  auto& table = env->retained_scripts;
+  if (table.host.IsEmpty() || table.host.Get(env->isolate) != host) return nullptr;
+  return &table;
+}
+
+v8::Local<v8::UnboundScript> FindRetainedScript(v8::Isolate* isolate,
+                                                RetainedScripts& table,
+                                                int hash,
+                                                v8::Local<v8::String> source,
+                                                v8::Local<v8::String> filename) {
+  auto range = table.scripts.equal_range(hash);
+  for (auto it = range.first; it != range.second; ++it) {
+    if (it->second.source.Get(isolate)->StrictEquals(source) &&
+        it->second.filename.Get(isolate)->StrictEquals(filename)) {
+      return it->second.script.Get(isolate);
+    }
+  }
+  return v8::Local<v8::UnboundScript>();
+}
+
 ModuleWrapRecord* ModuleRecord(unofficial_napi_module module) {
   return reinterpret_cast<ModuleWrapRecord*>(module);
 }
@@ -1853,6 +1879,11 @@ bool NapiV8AllowWasmCodeGeneration(v8::Local<v8::Context> context,
          EdgeV8AdmitWasmCodegen();
 }
 
+bool NapiV8IsDisposedRealm(napi_env env, v8::Local<v8::Context> context) {
+  auto realm = RealmForContext(context);
+  return realm && realm->env == env && realm->disposed;
+}
+
 void NapiV8ApplyPromiseHooksToContextifyContexts(napi_env env) {
   if (env == nullptr || env->isolate == nullptr) return;
   for (const auto& realm : env->realms) {
@@ -2028,6 +2059,34 @@ napi_status NAPI_CDECL unofficial_napi_get_realm(napi_env env,
   unofficial_napi_realm realm = RealmForContext(context);
   if (realm != nullptr && realm->env == env) *realm_out = realm;
   return napi_ok;
+}
+
+napi_status NAPI_CDECL unofficial_napi_dispose_realm(napi_env env, unofficial_napi_realm realm) {
+  if (env == nullptr || !env->isolate || !realm ||
+      std::none_of(env->realms.begin(), env->realms.end(),
+                   [&](const auto& item) { return item.get() == realm; })) {
+    return napi_invalid_arg;
+  }
+  if (realm->disposed) return napi_v8_clear_last_error(env);
+  v8::HandleScope handles(env->isolate);
+  auto context = RealmContext(env, realm);
+  realm->disposed = true;
+  if (!context.IsEmpty()) {
+    // Drop this context's pending cleanup, keeping the shared isolate's limits.
+    v8::Context::Scope scope(context);
+    env->isolate->ContextDisposedNotification(true);
+  }
+  return napi_v8_clear_last_error(env);
+}
+
+napi_status NAPI_CDECL unofficial_napi_retain_scripts(napi_env env, napi_value host) {
+  if (env == nullptr || env->isolate == nullptr || host == nullptr) return napi_invalid_arg;
+  v8::HandleScope handles(env->isolate);
+  v8::Local<v8::Value> value = napi_v8_unwrap_value(host);
+  if (value.IsEmpty() || !value->IsSymbol()) return napi_invalid_arg;
+  env->retained_scripts.scripts.clear();
+  env->retained_scripts.host.Reset(env->isolate, value.As<v8::Symbol>());
+  return napi_v8_clear_last_error(env);
 }
 
 napi_status NAPI_CDECL unofficial_napi_enter_realm(napi_env env,
@@ -2364,7 +2423,19 @@ napi_status NAPI_CDECL unofficial_napi_run_script(
   }
   v8::ScriptCompiler::Source source_obj(code, origin, run_cached_data);
   v8::Local<v8::UnboundScript> unbound_script;
-  if (!v8::ScriptCompiler::CompileUnboundScript(isolate,
+  // A retained host's script compiles once per env (retain_scripts).
+  RetainedScripts* retained =
+      bytecode_record == nullptr
+          ? RetainedScriptsFor(env, host_id_symbol, line_offset, column_offset)
+          : nullptr;
+  const int retained_hash = retained != nullptr ? code->GetIdentityHash() : 0;
+  if (retained != nullptr) {
+    unbound_script = FindRetainedScript(isolate, *retained, retained_hash, code, filename_str);
+  }
+  const bool retain = retained != nullptr && unbound_script.IsEmpty() &&
+                      retained->scripts.size() < kMaxRetainedScripts;
+  if (unbound_script.IsEmpty() &&
+      !v8::ScriptCompiler::CompileUnboundScript(isolate,
                                                 &source_obj,
                                                 run_cached_data != nullptr
                                                     ? v8::ScriptCompiler::kConsumeCodeCache
@@ -2382,6 +2453,13 @@ napi_status NAPI_CDECL unofficial_napi_run_script(
     return napi_generic_failure;
   }
 
+  if (retain) {
+    RetainedScript entry;
+    entry.source.Reset(isolate, code);
+    entry.filename.Reset(isolate, filename_str);
+    entry.script.Reset(isolate, unbound_script);
+    retained->scripts.emplace(retained_hash, std::move(entry));
+  }
   v8::Local<v8::Script> script = unbound_script->BindToCurrentContext();
   bool timed_out = false;
   bool received_signal = false;

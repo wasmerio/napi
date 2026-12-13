@@ -4086,6 +4086,13 @@ extern "C" int snapi_bridge_unofficial_memory_pressure(
   return unofficial_napi_memory_pressure(bridge_state->env, level);
 }
 
+extern "C" int snapi_bridge_unofficial_clear_script_caches(SnapiEnvState* env_state) {
+  BridgeEnvScope env_scope(env_state);
+  auto* bridge_state = env_scope.get();
+  if (bridge_state == nullptr) return napi_invalid_arg;
+  return unofficial_napi_clear_script_caches(bridge_state->env);
+}
+
 extern "C" int snapi_bridge_unofficial_event_loop_checkpoint(
     SnapiEnvState* env_state,
     int mode,
@@ -4892,6 +4899,24 @@ static bool ResolveRealm(SnapiEnvState& state, uint32_t realm_id, unofficial_nap
   return global != nullptr &&
          unofficial_napi_get_realm(state.env, global, realm_out) == napi_ok &&
          *realm_out != nullptr;
+}
+
+extern "C" int snapi_bridge_unofficial_contextify_dispose(SnapiEnvState* state, uint32_t key_id) {
+  BridgeEnvScope env_scope(state);
+  auto* bridge = env_scope.get();
+  if (bridge == nullptr || key_id == 0) return napi_invalid_arg;
+  unofficial_napi_realm realm;
+  if (!ResolveRealm(*bridge, key_id, &realm)) return napi_invalid_arg;
+  return unofficial_napi_dispose_realm(bridge->env, realm);
+}
+
+extern "C" int snapi_bridge_unofficial_contextify_retain_scripts(SnapiEnvState* state, uint32_t host_id) {
+  BridgeEnvScope env_scope(state);
+  auto* bridge = env_scope.get();
+  if (bridge == nullptr || host_id == 0) return napi_invalid_arg;
+  napi_value host = LoadValue(*bridge, host_id);
+  if (host == nullptr) return napi_invalid_arg;
+  return unofficial_napi_retain_scripts(bridge->env, host);
 }
 
 extern "C" int snapi_bridge_unofficial_create_realm(SnapiEnvState* env_state,

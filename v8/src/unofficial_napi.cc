@@ -1184,6 +1184,13 @@ void PromiseRejectCallback(v8::PromiseRejectMessage message) {
                  static_cast<int>(event),
                  *text != nullptr ? *text : "<unprintable>");
   }
+  // An unhandled rejection of a promise made in a context the embedder
+  // retired: whatever runs now is not its (unofficial_napi_dispose_realm).
+  // The other events still go: a handler added later must still cancel a
+  // rejection reported before the disposal.
+  v8::Local<v8::Context> creation;
+  if (event == v8::kPromiseRejectWithNoHandler && promise->GetCreationContext(isolate).ToLocal(&creation)
+      && NapiV8IsDisposedRealm(env, creation)) return;
   v8::Local<v8::Value> args[] = {
       v8::Integer::New(isolate, static_cast<int>(event)),
       promise,
@@ -2993,6 +3000,14 @@ napi_status NAPI_CDECL unofficial_napi_memory_pressure(napi_env env, int32_t lev
   // LowMemoryNotification (CollectAllAvailableGarbage) does, so later realms
   // still find their scripts compiled. V8 13.7 and later clear it here too.
   env->isolate->MemoryPressureNotification(static_cast<v8::MemoryPressureLevel>(level));
+  return napi_ok;
+}
+
+napi_status NAPI_CDECL unofficial_napi_clear_script_caches(napi_env env) {
+  if (env == nullptr || env->isolate == nullptr) return napi_invalid_arg;
+  // The compilation cache (scripts, eval) and the RegExp cache, with no
+  // collection (unlike LowMemoryNotification, collect_garbage).
+  env->isolate->ClearCachesForTesting();
   return napi_ok;
 }
 

@@ -422,6 +422,19 @@ const wasmerNapiNativeRealm = (() => {
 })();
 // The embedder's realms (createRealm), by their global.
 const wasmerNapiNativeFrames = new WeakMap();
+const wasmerNapiForgetFrame = Function.call.bind(WeakMap.prototype.delete);
+export function wasmer_napi_is_native_frame(context) {
+  return context.nativeFrame !== undefined;
+}
+export function wasmer_napi_discard_realm(registry, key, context) {
+  if (!wasmerNapiForgetFrame(registry, key)) return;
+  wasmerNapiForgetFrame(wasmerNapiNativeFrames, context.scope);
+  try {
+    context.nativeFrame.dispose?.();
+  } catch (error) {
+    console.error('Native Worker realm frame release failed', error);
+  }
+}
 export function wasmer_napi_native_realm_makes_realms() {
   return wasmerNapiNativeRealm?.createRealm !== undefined;
 }
@@ -2017,6 +2030,8 @@ extern "C" {
         sandbox: &JsValue,
     ) -> Result<JsValue, JsValue>;
     fn wasmer_napi_realm_context(registry: &JsValue, value: &JsValue) -> JsValue;
+    fn wasmer_napi_is_native_frame(context: &JsValue) -> bool;
+    fn wasmer_napi_discard_realm(registry: &JsValue, key: &JsValue, context: &JsValue);
     fn wasmer_napi_realm_global(context: &JsValue) -> JsValue;
     #[wasm_bindgen(catch)]
     fn wasmer_napi_context_eval(context: &JsValue, source: &str) -> Result<JsValue, JsValue>;
@@ -5753,6 +5768,36 @@ pub unsafe extern "C" fn snapi_bridge_unofficial_message_take(
             NAPI_PENDING_EXCEPTION
         }
     }
+}
+
+/// unofficial_napi_dispose_realm for a realm the embedder of a native Worker
+/// realm made (createRealm): releases it, unless a scope or a callback still
+/// runs in it. Other realms are left to the collector: not supported (9).
+pub(crate) unsafe fn host_js_dispose_realm(env: SnapiEnv, id: u32) -> i32 {
+    let Ok(state) = (unsafe { env_mut(env) }) else {
+        return NAPI_INVALID_ARG;
+    };
+    let Some(key) = state.agent.get(id).cloned() else {
+        return NAPI_INVALID_ARG;
+    };
+    let context = wasmer_napi_realm_context(&state.realms, &key);
+    if context.is_undefined() {
+        return NAPI_INVALID_ARG;
+    }
+    if !wasmer_napi_is_native_frame(&context) {
+        return NAPI_GENERIC_FAILURE;
+    }
+    if state
+        .realm_stack
+        .iter()
+        .any(|entry| entry.realm.as_ref() == Some(&context))
+    {
+        return NAPI_GENERIC_FAILURE;
+    }
+    // Do not hold a borrow of the env during an embedder callback.
+    let registry = state.realms.clone();
+    wasmer_napi_discard_realm(&registry, &key, &context);
+    NAPI_OK
 }
 
 #[unsafe(no_mangle)]
