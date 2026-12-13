@@ -1336,6 +1336,33 @@ struct EdgeV8Platform::IsolateState {
 
 namespace {
 
+struct PendingWake {};
+
+// V8 only runs fallback foreground tasks when the embedder pumps the
+// isolate. A delayed post is not a wake at its deadline. Use the platform's
+// existing delayed worker queue to signal readiness, never to run JS.
+class DelayedForegroundWake final : public v8::Task {
+ public:
+  DelayedForegroundWake(const std::shared_ptr<EdgeV8Platform::IsolateState>& state,
+                        const std::shared_ptr<PendingWake>& pending)
+      : state_(state), pending_(pending) {}
+
+  void Run() override {
+    auto state = state_.lock();
+    if (!state) return;
+    {
+      std::lock_guard<std::mutex> lock(state->mutex);
+      if (state->shutdown_started || pending_.expired()) return;
+    }
+    WakeForForegroundTask();
+  }
+
+ private:
+  std::weak_ptr<EdgeV8Platform::IsolateState> state_;
+  // The foreground wrapper owns this marker until the task runs or is dropped.
+  std::weak_ptr<PendingWake> pending_;
+};
+
 class CountedForegroundTask final : public v8::Task {
  public:
   CountedForegroundTask(std::shared_ptr<EdgeV8Platform::IsolateState> isolate_state,
@@ -1345,7 +1372,10 @@ class CountedForegroundTask final : public v8::Task {
 
   ~CountedForegroundTask() override { Finish(); }
 
+  void SetPendingWake(std::shared_ptr<PendingWake> pending) { pending_ = std::move(pending); }
+
   void Run() override {
+    pending_.reset();
     if (task_) {
       task_->Run();
       task_.reset();
@@ -1367,6 +1397,7 @@ class CountedForegroundTask final : public v8::Task {
   std::shared_ptr<EdgeV8Platform::IsolateState> isolate_state_;
   std::unique_ptr<v8::Task> task_;
   std::atomic<bool> finished_ {false};
+  std::shared_ptr<PendingWake> pending_;
 };
 
 void RunForegroundTaskRecord(napi_env /*env*/, void* data) {
@@ -1479,19 +1510,38 @@ class EdgeV8Platform::ForegroundTaskRunner final : public v8::TaskRunner {
     if (runner) {
       used_fallback_runner_.store(true, std::memory_order_release);
       std::unique_ptr<v8::Task> counted_task = std::move(task);
+      std::unique_ptr<DelayedForegroundWake> wake;
+      v8::Platform* workers = nullptr;
       if (isolate_state != nullptr && isolate_state->platform != nullptr) {
         isolate_state->platform->AddPendingForegroundTask(isolate_state);
-        counted_task =
+        auto counted =
             std::make_unique<CountedForegroundTask>(isolate_state, std::move(counted_task));
+        // The fallback platform itself is single threaded. Only an isolate
+        // using the standalone pool can post a timer there. Never send a
+        // managed lane's work to a pool outside that lane.
+        if (delay_ms != 0 && isolate_state->standalone_workers &&
+            g_foreground_task_waker.load(std::memory_order_acquire)) {
+          workers = isolate_state->platform->StandaloneWorkers();
+          if (workers != nullptr) {
+            auto pending = std::make_shared<PendingWake>();
+            wake = std::make_unique<DelayedForegroundWake>(isolate_state, pending);
+            counted->SetPendingWake(std::move(pending));
+          }
+        }
+        counted_task = std::move(counted);
       }
       if (delay_ms == 0) {
         runner->PostTask(std::move(counted_task), location);
-        // Only a checkpoint runs it (PumpPendingForegroundTasks): wake the
-        // embedder so that one comes now. A delayed task waits for whatever
-        // checkpoint follows its delay, as before.
         WakeForForegroundTask();
       } else {
-        runner->PostDelayedTask(std::move(counted_task), delay_ms / 1000.0, location);
+        const double delay = delay_ms / 1000.0;
+        runner->PostDelayedTask(std::move(counted_task), delay, location);
+        // Arm after enqueue so the foreground task is due before the wake.
+        // Wakes are sticky at the host and coalesce until the next wait.
+        if (wake) {
+          workers->PostDelayedTaskOnWorkerThread(
+              v8::TaskPriority::kUserVisible, std::move(wake), delay, location);
+        }
       }
     }
   }
