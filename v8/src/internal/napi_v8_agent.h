@@ -122,6 +122,10 @@ struct napi_agent__ {
   v8::Isolate* const isolate;
   napi_env principal_env = nullptr;
 
+  // Last process time zone change reflected in this isolate's Date cache.
+  // Only read and written while the isolate is entered.
+  uint64_t time_zone_generation = 0;
+
   // Backs the isolate's ArrayBuffers. Null when the isolate was not created
   // by unofficial_napi_create_env.
   std::shared_ptr<v8::ArrayBuffer::Allocator> allocator;

@@ -39,6 +39,8 @@ pub(crate) fn is_known_extension_import(name: &str) -> bool {
             | "unofficial_napi_get_continuation_preserved_embedder_data"
             | "unofficial_napi_set_continuation_preserved_embedder_data"
             | "unofficial_napi_notify_datetime_configuration_change"
+            | "unofficial_napi_refresh_intl_defaults"
+            | "unofficial_napi_set_default_locale"
             | "unofficial_napi_terminate_execution"
             | "unofficial_napi_cancel_terminate_execution"
             | "unofficial_napi_request_interrupt"
@@ -115,7 +117,7 @@ const ENV_IMPORTS: [&str; 7] = [
 
 /// How many names [`is_known_extension_import`] accepts.
 #[cfg(test)]
-const EXTENSION_IMPORTS: usize = 81;
+const EXTENSION_IMPORTS: usize = 83;
 
 #[cfg(all(test, not(all(target_arch = "wasm32", feature = "js"))))]
 mod tests {

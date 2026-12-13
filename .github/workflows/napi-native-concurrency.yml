@@ -18,6 +18,7 @@ on:
       - "tests/foreground_task_waker.rs"
       - "tests/concurrent_*.rs"
       - "tests/guest_*.rs"
+      - "tests/process_time_zone.rs"
       - "tests/v8_page_accounting.rs"
       - "tests/v8_lane/**"
       - "tests/v8_wasm_*.rs"
@@ -38,6 +39,7 @@ on:
       - "tests/foreground_task_waker.rs"
       - "tests/concurrent_*.rs"
       - "tests/guest_*.rs"
+      - "tests/process_time_zone.rs"
       - "tests/v8_page_accounting.rs"
       - "tests/v8_lane/**"
       - "tests/v8_wasm_*.rs"
@@ -108,6 +110,7 @@ jobs:
         run: >-
           ./cargo-standalone.sh test --locked --lib
           --test guest_callbacks --test guest_cache_callbacks --test guest_c_strings
+          --test guest_intl_overrides --test process_time_zone
           --test guest_memory --test guest_memory_pressure
           --test guest_lazy_properties --test message_memory
 
