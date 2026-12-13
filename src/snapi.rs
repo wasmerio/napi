@@ -79,6 +79,7 @@ unsafe extern "C" {
     #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
     pub fn snapi_bridge_set_foreground_task_waker(waker: Option<extern "C" fn()>);
     pub fn snapi_bridge_set_v8_worker_thread_count(count: u32) -> i32;
+    pub fn snapi_bridge_callback_record_counts(out: *mut u64);
     pub fn snapi_bridge_unofficial_configure_runtime(
         engine_flags: *const c_char,
         engine_flags_length: u32,

@@ -25,6 +25,8 @@ const WAT: &str = r#"(module
     (func $create_env (param i32 i32 i32 i32) (result i32)))
   (import "napi_extension_wasmer_v0" "unofficial_napi_release_env"
     (func $release_env (param i32 i32) (result i32)))
+  (import "napi_extension_wasmer_v0" "unofficial_napi_collect_garbage"
+    (func $gc (param i32) (result i32)))
   (import "napi" "napi_create_string_utf8"
     (func $create_string (param i32 i32 i32 i32) (result i32)))
   (import "napi" "napi_run_script" (func $run_script (param i32 i32 i32) (result i32)))
@@ -143,6 +145,33 @@ const WAT: &str = r#"(module
     (call $define (i32.const 172) (i32.const 8))
     (call $define (i32.const 180) (i32.const 9))
     (call $define (i32.const 192) (i32.const 10)))
+
+  ;; One registration, shared by two independently collectible functions.
+  (data (i32.const 664) "pair\00")
+  (func (export "pair")
+    (if (call $open_scope (global.get $env) (i32.const 640)) (then unreachable))
+    (if (call $get_global (global.get $env) (i32.const 644)) (then unreachable))
+    (i32.store (i32.const 704) (i32.const 664))
+    (i32.store (i32.const 716) (i32.const 5)) ;; getter = probe
+    (i32.store (i32.const 720) (i32.const 5)) ;; setter = probe
+    (i32.store (i32.const 728) (i32.const 4)) ;; configurable
+    (if (call $define_properties (global.get $env) (i32.load (i32.const 644))
+          (i32.const 1) (i32.const 704)) (then unreachable))
+    (if (call $close_scope (global.get $env) (i32.load (i32.const 640))) (then unreachable)))
+
+  (func (export "collect") (result i32)
+    (call $gc (global.get $env)))
+
+  (func (export "churn") (result i32)
+    (local $remaining i32)
+    (local.set $remaining (i32.const 512))
+    (if (call $open_scope (global.get $env) (i32.const 640)) (then unreachable))
+    (loop $again
+      (if (call $create_function (global.get $env) (i32.const 100) (i32.const -1)
+            (i32.const 1) (i32.const 0) (i32.const 644)) (then unreachable))
+      (br_if $again (local.tee $remaining (i32.sub (local.get $remaining) (i32.const 1)))))
+    (if (call $close_scope (global.get $env) (i32.load (i32.const 640))) (then unreachable))
+    (call $gc (global.get $env)))
 
   (func (export "release") (result i32)
     (call $release_env (global.get $scope) (i32.const 0)))
@@ -976,4 +1005,53 @@ fn envs_created_one_after_another_on_one_thread() {
         let after = eval.call(&mut guest.store, SOURCE_PTR as i32, 1);
         assert!(after.is_err(), "released env still ran: {after:?}");
     }
+}
+
+#[test]
+fn collecting_functions_reclaims_records_without_retiring_the_guest() {
+    let (ctx, engine, module) = setup();
+    let mut guest = Guest::new(&ctx, &engine, &module);
+    let before = wasmer_napi::callback_record_counts();
+    let churn: TypedFunction<(), i32> = guest.typed("churn");
+    for round in 1..=4 {
+        assert_eq!(churn.call(&mut guest.store).unwrap(), 0);
+        let after = wasmer_napi::callback_record_counts();
+        assert_eq!(after.made - before.made, round * 512);
+        assert_eq!(after.freed - before.freed, round * 512);
+        assert_eq!(after.registrations, before.registrations);
+        assert_eq!(after.bindings, before.bindings);
+        assert!(after.payloads <= before.payloads);
+    }
+    // The callbacks exported by create are still rooted in the JS global.
+    assert_eq!(guest.eval(ROUNDS), (0, 300, 0));
+    assert_eq!(guest.release(), 0);
+}
+
+#[test]
+fn either_accessor_keeps_the_shared_registration_alive() {
+    let (ctx, engine, module) = setup();
+    let mut guest = Guest::new(&ctx, &engine, &module);
+    let create: TypedFunction<(), ()> = guest.typed("pair");
+    let collect: TypedFunction<(), i32> = guest.typed("collect");
+    for half in ["get", "set"] {
+        let before = wasmer_napi::callback_record_counts();
+        create.call(&mut guest.store).unwrap();
+        let keep = format!(
+            "globalThis.kept = Object.getOwnPropertyDescriptor(globalThis, 'pair').{half};
+             delete globalThis.pair; 1"
+        );
+        assert_eq!(guest.eval(&keep), (0, 1, 0));
+        assert_eq!(collect.call(&mut guest.store).unwrap(), 0);
+        let retained = wasmer_napi::callback_record_counts();
+        assert_eq!(retained.bindings, before.bindings + 1);
+        assert_eq!(retained.payloads, before.payloads + 1);
+        assert_eq!(guest.eval("kept(123)"), (0, 1, 0));
+        assert_eq!(guest.eval("delete globalThis.kept; 1"), (0, 1, 0));
+        assert_eq!(collect.call(&mut guest.store).unwrap(), 0);
+        let after = wasmer_napi::callback_record_counts();
+        assert_eq!(after.registrations, before.registrations);
+        assert_eq!(after.bindings, before.bindings);
+        assert_eq!(after.payloads, before.payloads);
+    }
+    assert_eq!(guest.release(), 0);
 }
