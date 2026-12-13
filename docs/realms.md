@@ -309,7 +309,10 @@ and interrupt callbacks push the env's realm.
   a pending TypeError, so `get_realm` finds nothing and NULL is the only realm
   to run code in. `unofficial_napi_run_script` goes to the bridge's
   `evaluate()`, which keeps the filename and offsets, and `napi_run_script` to
-  its `binding()`.
+  its `binding()`. In the root Worker realm, function context extensions
+  wrap the function in object scopes, with the last extension innermost.
+  The function body is parsed on its own before constructing the scopes.
+  Frames still use their own compileFunction hook.
 - **Threads.** A realm call touches only its env's state and runs on the
   thread that owns the env (#107). The bridge takes no global lock for it.
 
