@@ -1238,6 +1238,16 @@ extern "C" uint64_t snapi_v8_unattributed_page_reservations() {
 
 // Native-only probes (not guest imports) for classification tests and the
 // hot-path micro-benchmark. `metered == false` bypasses the wrapper.
+extern "C" size_t snapi_v8_test_allocate_page_size() {
+  auto* allocator = g_metering_page_allocator.load(std::memory_order_acquire);
+  return allocator ? allocator->AllocatePageSize() : 0;
+}
+
+extern "C" size_t snapi_v8_test_commit_page_size() {
+  auto* allocator = g_metering_page_allocator.load(std::memory_order_acquire);
+  return allocator ? allocator->CommitPageSize() : 0;
+}
+
 extern "C" void* snapi_v8_test_page_reserve(void* hint, size_t length,
                                             size_t alignment) {
   auto* allocator = g_metering_page_allocator.load(std::memory_order_acquire);

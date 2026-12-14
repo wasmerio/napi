@@ -183,6 +183,12 @@ struct napi_env__ {
   void* instance_data = nullptr;
   napi_finalize instance_data_finalize_cb = nullptr;
   void* instance_data_finalize_hint = nullptr;
+  // Optional Wasm bridge bookkeeping. Never called for unrelated data.
+  napi_callback bridge_callback = nullptr;
+  void (*retain_callback_binding)(void*) = nullptr;
+  void (*release_callback_binding)(void*) = nullptr;
+  size_t callback_payloads = 0;
+
   std::vector<napi_env_cleanup_hook__*> env_cleanup_hooks;
   uint64_t env_cleanup_hook_counter = 0;
   // The embedder's part of the release (unofficial_napi_set_env_cleanup_callback).
