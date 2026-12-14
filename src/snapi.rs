@@ -363,6 +363,8 @@ unsafe extern "C" {
     // Realm ids are the value id of the realm's global (its sandbox, when it
     // has one); 0 means the env's own realm. Like any value id, a realm id is
     // valid only while its scope frame is open.
+
+    pub fn snapi_bridge_unofficial_contextify_dispose(env: SnapiEnv, key_id: u32) -> i32;
     pub fn snapi_bridge_unofficial_create_realm(
         env: SnapiEnv,
         sandbox_id: u32,

@@ -1895,6 +1895,11 @@ bool NapiV8AllowWasmCodeGeneration(v8::Local<v8::Context> context,
   return EdgeV8AdmitWasmCodegen();
 }
 
+bool NapiV8IsDisposedRealm(napi_env env, v8::Local<v8::Context> context) {
+  auto realm = RealmForContext(context);
+  return realm && realm->env == env && realm->disposed;
+}
+
 void NapiV8ApplyPromiseHooksToContextifyContexts(napi_env env) {
   if (env == nullptr || env->isolate == nullptr) return;
   for (const auto& realm : env->realms) {
@@ -2114,6 +2119,24 @@ napi_status NAPI_CDECL unofficial_napi_get_realm(napi_env env,
   unofficial_napi_realm realm = RealmForContext(context);
   if (realm != nullptr && realm->env == env) *realm_out = realm;
   return napi_ok;
+}
+
+napi_status NAPI_CDECL unofficial_napi_dispose_realm(napi_env env, unofficial_napi_realm realm) {
+  if (env == nullptr || !env->isolate || !realm ||
+      std::none_of(env->realms.begin(), env->realms.end(),
+                   [&](const auto& item) { return item.get() == realm; })) {
+    return napi_invalid_arg;
+  }
+  if (realm->disposed) return napi_v8_clear_last_error(env);
+  v8::HandleScope handles(env->isolate);
+  auto context = RealmContext(env, realm);
+  realm->disposed = true;
+  if (!context.IsEmpty()) {
+    // Drop this context's pending cleanup, keeping the shared isolate's limits.
+    v8::Context::Scope scope(context);
+    env->isolate->ContextDisposedNotification(true);
+  }
+  return napi_v8_clear_last_error(env);
 }
 
 napi_status NAPI_CDECL unofficial_napi_enter_realm(napi_env env,

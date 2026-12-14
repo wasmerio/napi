@@ -898,6 +898,18 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_structured_clone(
     napi_value transfer_list_or_null,
     napi_value* result_out);
 
+// The embedder retired `realm`: no more of its
+// code is meant to run. Isolate::ContextDisposedNotification in it (V8 drops
+// its FinalizationRegistry cleanup pending then), and unhandled rejections of
+// promises made in it no longer reach the promise reject callback (they would
+// be reported to whatever runs then; a handler added later is still
+// reported, so it cancels an earlier report). It does not stop work V8
+// scheduled for the realm from running later. It does not evict the
+// isolate's compilation cache or trigger a full collection. The realm
+// must belong to this env.
+NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_dispose_realm(
+    napi_env env, unofficial_napi_realm realm);
+
 // Opaque provider-owned message which may cross N-API environments. A message
 // is consumed by message_take on both success and failure, or explicitly
 // destroyed with message_drop while it is still queued. On V8, an env whose

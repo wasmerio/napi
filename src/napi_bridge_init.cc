@@ -4949,6 +4949,15 @@ static bool ResolveRealm(SnapiEnvState& state, uint32_t realm_id, unofficial_nap
          *realm_out != nullptr;
 }
 
+extern "C" int snapi_bridge_unofficial_contextify_dispose(SnapiEnvState* state, uint32_t key_id) {
+  BridgeEnvScope env_scope(state);
+  auto* bridge = env_scope.get();
+  if (bridge == nullptr || key_id == 0) return napi_invalid_arg;
+  unofficial_napi_realm realm;
+  if (!ResolveRealm(*bridge, key_id, &realm)) return napi_invalid_arg;
+  return unofficial_napi_dispose_realm(bridge->env, realm);
+}
+
 extern "C" int snapi_bridge_unofficial_create_realm(SnapiEnvState* env_state,
                                                     uint32_t sandbox_id,
                                                     uint32_t name_id,
