@@ -1189,13 +1189,36 @@ export function wasmer_napi_compile_function(scope, contextExtensions, params, s
   }
   if (wasmerNapiNativeRealm !== undefined) {
     wasmerNapiRequireNativeRoot(scope);
-    if (Array.from(contextExtensions ?? []).length !== 0) {
-      throw new TypeError('Context extensions are unsupported in a native Worker realm');
-    }
     // As below, a CommonJS entry may start with a hashbang. Dynamic import()
     // is left to the Worker's own module loader.
     if (source.startsWith('#!')) source = '//' + source.slice(2);
-    return wasmerNapiNativeRealm.Function(...Array.from(params, String), source);
+    const names = Array.from(params, String);
+    // Compiled on its own first, so a bad body or parameter list raises the
+    // SyntaxError the plain Function constructor raises, and a body can't
+    // close the wrapper below early.
+    const plain = wasmerNapiNativeRealm.Function(...names, source);
+    const extensions = Array.from(contextExtensions ?? []);
+    for (const extension of extensions) {
+      if (extension === null || (typeof extension !== 'object' && typeof extension !== 'function')) {
+        throw new TypeError('Expected an object for a context extension');
+      }
+    }
+    if (extensions.length === 0) return plain;
+    // As V8's CompileFunction: each extension is an object environment around
+    // the function, the last one innermost, inside the Worker's global (an
+    // HTML event handler's document, form and element). One function per
+    // extension takes it as its own `arguments[0]`, read before its `with`,
+    // so the wrapper names nothing an extension or the body could reach. The
+    // body starts two lines below where the plain constructor puts it.
+    // For two extensions: with (arguments[0]) return function () {
+    //   with (arguments[0]) return function(event\n) {\nbody\n}; };
+    const nesting = extensions.length - 1;
+    let compiled = wasmerNapiNativeRealm.Function(
+      'with (arguments[0]) return function () { '.repeat(nesting) +
+      `with (arguments[0]) return function(${names.join(',')}\n) {\n${source}\n};` +
+      ' };'.repeat(nesting));
+    for (const extension of extensions) compiled = compiled(extension);
+    return compiled;
   }
   // V8's compile-function path accepts a hashbang for CommonJS entry files,
   // while the JavaScript Function constructor does not. Preserve byte and

@@ -11,6 +11,8 @@ struct napi_callback_payload__ {
   // The realm the function belongs to (null: the env's own). The function
   // keeps its creation context, and so the realm, alive.
   unofficial_napi_realm realm = nullptr;
+  // Weak: V8 collecting the function (its External) frees the payload.
+  v8::Global<v8::External> self;
 };
 
 struct napi_accessor_payload__ {
