@@ -300,7 +300,7 @@ and interrupt callbacks push the env's realm.
 
 | Provider | A realm is | `get_realm` | Collection |
 |---|---|---|---|
-| V8 | a record with a weak `v8::Global<v8::Context>` and its own microtask queue, owned by the env | creation context of the global, then context embedder-data slot 33 | The context is weak. The next `create_realm` frees records whose context is gone, and only then their microtask queues (from #109). |
+| V8 | a record with a weak `v8::Global<v8::Context>` and its own microtask queue, owned by the env | creation context of the global, then the private context embedder-data slot `kRealmContextSlot` | The context is weak. The next `create_realm` frees records whose context is gone, and only then their microtask queues (from #109). |
 | QuickJS | a record with a `JSContext` on the env's runtime; a sandbox realm copies the sandbox's properties in and out around each script | a map from global or sandbox to record | The key (the sandbox, or the realm's global) holds a function of the realm under a private symbol, and a sandbox realm's global holds the sandbox, so the collector frees the cycle with its key. The record holds the key weakly, and the next `create_realm` frees collected records (from #110). |
 | host-JS | a virtual global context (a `with`/Proxy scope over one host realm) | a per-env `WeakMap` from global or sandbox to context | Nothing holds a realm strongly; the host GC collects it with its key. |
 
@@ -376,11 +376,19 @@ between the engines:
     last copy, and a script it starts in the realm copies the sandbox in
     again, over the running script's global writes to the same names.
   - host-JS evaluates against the sandbox with `with`.
-- **Code generation per realm.** Only V8 enforces `allow_code_gen_wasm`,
-  through an isolate-wide `AllowWasmCodeGenerationCallback` that reads it
-  from the realm's record, as Node does. There is no call to change a
-  realm's code-generation policy after it is created, which a browser needs
-  because CSP arrives with the response.
+- **Code generation per realm.** V8 keeps the creator's
+  `allow_code_gen_strings` and `allow_code_gen_wasm` flags as hard limits.
+  For a document policy, call
+  `unofficial_napi_set_realm_code_generation(env, realm, &policy)` after
+  creation, before exposing the realm or running any page script. If the
+  call fails, do not run the document. QuickJS and host-JS return
+  `napi_generic_failure` because they cannot enforce this policy.
+- Use the same call when a policy changes (for example, a CSP meta
+  element). A null realm selects the env's main context, even inside a
+  child realm. A null policy removes the document check and restores the
+  creator's limits. A check can report an attempt or approve a specific
+  source within those limits. Unrestricted string compilation skips the
+  check. The host's WebAssembly policy and code budget still apply.
 
 ## History
 

@@ -453,6 +453,31 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_get_realm(
     napi_value value,
     unofficial_napi_realm* realm_out);
 
+// Borrowed for the duration of the call. Handles must belong to this env.
+typedef struct {
+  bool allow_strings;
+  bool allow_wasm;
+  napi_value check;
+  napi_value strings_message;
+  napi_value wasm_message;
+} unofficial_napi_code_generation_policy;
+
+// Apply the initial policy before exposing the realm or running page code.
+// If enforcement fails, the embedder must not run the document.
+// Replaces the document policy on a live realm (NULL realm: the env's main
+// context). A NULL policy restores the creator's defaults. A policy cannot
+// lift allow_code_gen_* restrictions or the host's WebAssembly limits.
+// For a disabled kind the check, if present, receives ("eval", source),
+// ("trusted-eval", source) or ("wasm", ""). Only true permits compilation.
+// The check may report the attempt but must not run author code. Refusal
+// throws EvalError or WebAssembly.CompileError. Null messages leave the
+// engine's current messages in place. Host compilation is unaffected.
+// Providers without enforcement return napi_generic_failure.
+NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_set_realm_code_generation(
+    napi_env env,
+    unofficial_napi_realm realm_or_null,
+    const unofficial_napi_code_generation_policy* policy_or_null);
+
 // A scope opened by unofficial_napi_enter_realm. A token is never 0 and never
 // reused within its env.
 typedef uint64_t unofficial_napi_realm_scope;
@@ -1614,6 +1639,8 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_module_wrap_create_requ
 
 #if defined(__wasm32__)
 #if defined(__cplusplus)
+static_assert(sizeof(unofficial_napi_code_generation_policy) ==
+              sizeof(unofficial_napi_wasm32_code_generation_policy));
 static_assert(sizeof(unofficial_napi_env_create_options) ==
               sizeof(unofficial_napi_wasm32_env_create_options_v1));
 static_assert(sizeof(unofficial_napi_runtime_options) ==
@@ -1631,6 +1658,9 @@ static_assert(sizeof(unofficial_napi_module_hooks) ==
 static_assert(sizeof(unofficial_napi_realm_options) ==
               sizeof(unofficial_napi_wasm32_realm_options_v1));
 #else
+_Static_assert(sizeof(unofficial_napi_code_generation_policy) ==
+                   sizeof(unofficial_napi_wasm32_code_generation_policy),
+               "public code generation policy differs from its wasm32 wire ABI");
 _Static_assert(sizeof(unofficial_napi_env_create_options) ==
                    sizeof(unofficial_napi_wasm32_env_create_options_v1),
                "public env-create layout differs from its wasm32 wire ABI");

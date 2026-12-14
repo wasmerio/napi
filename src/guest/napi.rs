@@ -1603,6 +1603,24 @@ fn guest_unofficial_napi_get_realm(
     status
 }
 
+fn guest_unofficial_napi_set_realm_code_generation(
+    mut env: FunctionEnvMut<NapiEnv>,
+    napi_env: u32,
+    key_or_null: u32,
+    policy_ptr: u32,
+) -> i32 {
+    let Some(policy) = abi::read_code_generation(&mut env, policy_ptr) else {
+        return 1;
+    };
+    unsafe {
+        snapi_bridge_unofficial_set_realm_code_generation(
+            snapi_env(&env, napi_env),
+            key_or_null,
+            policy.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+        )
+    }
+}
+
 /// `realm` is a guest realm id (0 for the env's own realm). The scope token is
 /// the provider's, written as a u64.
 fn guest_unofficial_napi_enter_realm(
@@ -5709,6 +5727,7 @@ pub fn register_napi_imports(
         "unofficial_napi_contextify_compile_function" => import(store, fe, guest_unofficial_napi_contextify_compile_function),
         "unofficial_napi_create_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_create_realm),
         "unofficial_napi_get_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_get_realm),
+        "unofficial_napi_set_realm_code_generation" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_set_realm_code_generation),
         "unofficial_napi_enter_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_enter_realm),
         "unofficial_napi_leave_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_leave_realm),
         "unofficial_napi_run_script" => import(store, fe, guest_unofficial_napi_run_script),

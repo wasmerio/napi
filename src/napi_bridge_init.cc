@@ -5003,6 +5003,30 @@ extern "C" int snapi_bridge_unofficial_get_realm(SnapiEnvState* env_state,
   return napi_ok;
 }
 
+extern "C" int snapi_bridge_unofficial_set_realm_code_generation(
+    SnapiEnvState* state, uint32_t key_id,
+    const unofficial_napi_wasm32_code_generation_policy* wire) {
+  BridgeEnvScope env_scope(state);
+  auto* bridge = env_scope.get();
+  unofficial_napi_realm realm;
+  if (!bridge || !ResolveRealm(*bridge, key_id, &realm)) return napi_invalid_arg;
+  if (!wire) return unofficial_napi_set_realm_code_generation(bridge->env, realm, nullptr);
+
+  auto load = [&](uint32_t id, napi_value* out) {
+    *out = id ? LoadValue(*bridge, id) : nullptr;
+    return !id || *out != nullptr;
+  };
+  unofficial_napi_code_generation_policy policy{};
+  policy.allow_strings = wire->allow_strings != 0;
+  policy.allow_wasm = wire->allow_wasm != 0;
+  if (!load(wire->check, &policy.check) ||
+      !load(wire->strings_message, &policy.strings_message) ||
+      !load(wire->wasm_message, &policy.wasm_message)) {
+    return napi_invalid_arg;
+  }
+  return unofficial_napi_set_realm_code_generation(bridge->env, realm, &policy);
+}
+
 // The scope token is the provider's; the bridge keeps no scope table.
 extern "C" int snapi_bridge_unofficial_enter_realm(SnapiEnvState* env_state,
                                                    uint32_t realm_id,

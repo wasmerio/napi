@@ -39,6 +39,12 @@ bool NapiV8HasRealmTokens(napi_env env);
 void NapiV8TrackProviderPromise(v8::Isolate* isolate,
                                 v8::Local<v8::Promise> promise);
 bool NapiV8HasPendingProviderWork(napi_env env);
+// The isolate's code generation callbacks: TrustedScript sources, and the
+// contexts unofficial_napi_set_realm_code_generation restricts.
+void NapiV8EnsureCodeGenerationHook(napi_env env);
+// Apply the document check only within the realm creator's limits.
+bool NapiV8CheckStringCodeGeneration(v8::Local<v8::Context> context, bool trusted,
+                                     v8::Local<v8::String> source);
 
 // Whether a SharedArrayBuffer backing store in `message` overlaps the guest
 // memory range [begin, end). The bridge uses this to keep that memory mapped

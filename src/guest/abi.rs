@@ -226,6 +226,44 @@ pub(crate) fn read_output_header(
         .then_some(size)
 }
 
+// Host copy of the wasm32 descriptor. No borrowed guest memory crosses
+// the bridge. Handle fields are resolved in the receiving env.
+#[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+#[repr(C)]
+pub(crate) struct CodeGenerationPolicy {
+    allow_strings: u8,
+    allow_wasm: u8,
+    reserved: [u8; 2],
+    check: u32,
+    strings_message: u32,
+    wasm_message: u32,
+}
+
+#[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+const _: () = assert!(std::mem::size_of::<CodeGenerationPolicy>() == 16);
+
+#[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+pub(crate) fn read_code_generation(
+    env: &mut FunctionEnvMut<NapiEnv>,
+    ptr: u32,
+) -> Option<Option<CodeGenerationPolicy>> {
+    if ptr == 0 {
+        return Some(None);
+    }
+    let bytes = read_guest_bytes(env, ptr, std::mem::size_of::<CodeGenerationPolicy>())?;
+    if bytes[0] > 1 || bytes[1] > 1 {
+        return None;
+    }
+    Some(Some(CodeGenerationPolicy {
+        allow_strings: bytes[0],
+        allow_wasm: bytes[1],
+        reserved: [0; 2],
+        check: u32_at(&bytes, 4)?,
+        strings_message: u32_at(&bytes, 8)?,
+        wasm_message: u32_at(&bytes, 12)?,
+    }))
+}
+
 pub(crate) struct EnvCreate {
     pub total_memory: u64,
     pub constrained_memory: u64,

@@ -309,6 +309,90 @@ TEST_F(Test79UnofficialTrustedScript, KeepsEmbedderHookInstalledLater) {
   EXPECT_GT(g_embedder_hook_calls, 0u);
 }
 
+TEST_F(Test79UnofficialTrustedScript, MainPolicyBeforeFirstScript) {
+  EnvScope s(runtime_.get());
+  const unofficial_napi_code_generation_policy policy{false, false, nullptr, nullptr, nullptr};
+  ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, nullptr, &policy), napi_ok);
+  EXPECT_TRUE(IsTrue(s.env, "(() => { try { eval('1'); return false; } "
+                            "catch (e) { return e instanceof EvalError; } })()"));
+  EXPECT_TRUE(IsTrue(s.env, "(() => { try { new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0])); "
+                            "return false; } catch (e) { return e instanceof WebAssembly.CompileError; } })()"));
+}
+
+TEST_F(Test79UnofficialTrustedScript, PolicyChangesOnTheExistingMainContext) {
+  EnvScope s(runtime_.get());
+  EXPECT_TRUE(IsTrue(s.env, "globalThis.beforePolicy = {}; eval('1') === 1"));
+  const unofficial_napi_code_generation_policy policy{false, true, nullptr, nullptr, nullptr};
+  ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, nullptr, &policy), napi_ok);
+  EXPECT_TRUE(IsTrue(s.env,
+      "(() => { try { eval('1'); return false; } catch (e) { return e instanceof EvalError; } })()"));
+  EXPECT_TRUE(IsTrue(s.env,
+      "new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0])) instanceof WebAssembly.Module"));
+  ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, nullptr, nullptr), napi_ok);
+  EXPECT_TRUE(IsTrue(s.env, "eval('beforePolicy') === beforePolicy"));
+}
+
+TEST_F(Test79UnofficialTrustedScript, DocumentPolicyCannotLiftCreatorRestrictions) {
+  EnvScope s(runtime_.get());
+  unofficial_napi_realm_options options;
+  unofficial_napi_realm_options_init(&options);
+  options.allow_code_gen_strings = false;
+  options.allow_code_gen_wasm = false;
+  unofficial_napi_realm realm = nullptr;
+  napi_value global = nullptr;
+  ASSERT_EQ(unofficial_napi_create_realm(s.env, &options, &realm, &global), napi_ok);
+  napi_value check = nullptr;
+  ASSERT_EQ(napi_run_script(s.env, Str(s.env, "() => true"), &check), napi_ok);
+  const unofficial_napi_code_generation_policy report{false, false, check, nullptr, nullptr};
+  const unofficial_napi_code_generation_policy allow{true, true, nullptr, nullptr, nullptr};
+  const unofficial_napi_code_generation_policy* updates[] = {&report, &allow, nullptr};
+  for (auto* update : updates) {
+    ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, realm, update), napi_ok);
+    EXPECT_TRUE(IsTrueIn(s.env, realm,
+        "(() => { try { eval('1'); return false; } catch (e) { return e instanceof EvalError; } })()"));
+    EXPECT_TRUE(IsTrueIn(s.env, realm,
+        "(() => { try { new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0])); return false; } "
+        "catch (e) { return e instanceof WebAssembly.CompileError; } })()"));
+  }
+}
+
+TEST_F(Test79UnofficialTrustedScript, CodeGenerationPolicyIsScopedToTheRealm) {
+  EnvScope s(runtime_.get());
+  unofficial_napi_realm realm = nullptr;
+  napi_value check = nullptr;
+  ASSERT_EQ(napi_run_script(s.env, Str(s.env,
+      "(kind, source) => kind === 'eval' && source === '6 * 7'"), &check), napi_ok);
+  unofficial_napi_code_generation_policy policy{
+      false, false, check, Str(s.env, "blocked eval"), Str(s.env, "blocked wasm")};
+  ASSERT_EQ(unofficial_napi_create_realm(s.env, nullptr, &realm, nullptr), napi_ok);
+  ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, realm, &policy), napi_ok);
+  EXPECT_TRUE(IsTrueIn(s.env, realm, "eval('6 * 7') === 42"));
+  // An invalid replacement must leave the previous policy intact.
+  policy.wasm_message = check;
+  EXPECT_EQ(unofficial_napi_set_realm_code_generation(s.env, realm, &policy), napi_string_expected);
+  policy.wasm_message = nullptr;
+  policy.check = Str(s.env, "bad callback");
+  EXPECT_EQ(unofficial_napi_set_realm_code_generation(s.env, realm, &policy), napi_function_expected);
+  EXPECT_TRUE(IsTrueIn(s.env, realm, "eval('6 * 7') === 42"));
+  EXPECT_TRUE(IsTrueIn(s.env, realm,
+      "(() => { try { Function('return 1'); return false; } "
+      "catch (e) { return e instanceof EvalError; } })()"));
+  EXPECT_TRUE(IsTrueIn(s.env, realm,
+      "(() => { try { eval('1'); return false; } "
+      "catch (error) { return error instanceof EvalError && error.message === 'blocked eval'; } })()"));
+  EXPECT_TRUE(IsTrueIn(s.env, realm,
+      "(() => { const value = { toString() { throw 1; } }; return eval(value) === value; })()"));
+  EXPECT_TRUE(IsTrueIn(s.env, realm,
+      "(() => { try { new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0])); return false; } "
+      "catch (error) { return error instanceof WebAssembly.CompileError && error.message.includes('blocked wasm'); } })()"));
+  EXPECT_TRUE(IsTrue(s.env, "eval('1') === 1"));
+
+  ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, realm, nullptr), napi_ok);
+  EXPECT_TRUE(IsTrueIn(s.env, realm, "eval('1') === 1"));
+  EXPECT_TRUE(IsTrueIn(s.env, realm,
+      "new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0])) instanceof WebAssembly.Module"));
+}
+
 TEST_F(Test79UnofficialTrustedScript, CreateValidatesArguments) {
   EnvScope s(runtime_.get());
 
@@ -536,6 +620,12 @@ TEST_F(Test79UnofficialTrustedScript, IsExecutingJsSeesOtherContexts) {
 }
 
 #if defined(NAPI_TEST_ENGINE_QUICKJS)
+TEST_F(Test79UnofficialTrustedScript, DocumentPolicyUnsupported) {
+  EnvScope s(runtime_.get());
+  const unofficial_napi_code_generation_policy policy{false, false, nullptr, nullptr, nullptr};
+  EXPECT_EQ(unofficial_napi_set_realm_code_generation(s.env, nullptr, &policy), napi_generic_failure);
+}
+
 TEST_F(Test79UnofficialTrustedScript, TrustedScriptUnsupported) {
   EnvScope s(runtime_.get());
 

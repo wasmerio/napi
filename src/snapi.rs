@@ -380,6 +380,12 @@ unsafe extern "C" {
         value_id: u32,
         realm_out: *mut u32,
     ) -> i32;
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    pub fn snapi_bridge_unofficial_set_realm_code_generation(
+        env: SnapiEnv,
+        key_id: u32,
+        policy: *const crate::guest::abi::CodeGenerationPolicy,
+    ) -> i32;
     // Makes the realm `realm_id` (0: the env's own) current until
     // snapi_bridge_unofficial_leave_realm closes the scope written to
     // `scope_out`, as unofficial_napi_enter_realm does.

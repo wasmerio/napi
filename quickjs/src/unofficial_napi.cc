@@ -1303,6 +1303,13 @@ extern "C"
                                            : napi_invalid_arg;
     }
 
+    // No per-context code generation gate in this engine.
+    napi_status NAPI_CDECL unofficial_napi_set_realm_code_generation(
+        napi_env env, unofficial_napi_realm, const unofficial_napi_code_generation_policy*)
+    {
+        return env == nullptr ? napi_invalid_arg : napi_generic_failure;
+    }
+
     napi_status NAPI_CDECL unofficial_napi_enter_realm(napi_env env,
                                                        unofficial_napi_realm realm_or_null,
                                                        unofficial_napi_realm_scope *scope_out)

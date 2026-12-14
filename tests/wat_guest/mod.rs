@@ -57,6 +57,10 @@ const WAT: &str = r#"(module
     (func $configure (param i32) (result i32)))
   (import "napi_extension_wasmer_v0" "unofficial_napi_create_env"
     (func $create_env (param i32 i32 i32 i32) (result i32)))
+  (import "napi_extension_wasmer_v0" "unofficial_napi_create_realm"
+    (func $create_realm (param i32 i32 i32 i32) (result i32)))
+  (import "napi_extension_wasmer_v0" "unofficial_napi_set_realm_code_generation"
+    (func $set_policy (param i32 i32 i32) (result i32)))
   (import "napi_extension_wasmer_v0" "unofficial_napi_release_env"
     (func $release_env (param i32 i32) (result i32)))
   (import "napi_extension_wasmer_v0" "unofficial_napi_run_script"
@@ -144,6 +148,12 @@ const WAT: &str = r#"(module
       (then unreachable))
     (i32.load (i32.const 28)))
 
+  ;; Test descriptors start at 512. The realm id at 352 is zero (main)
+  ;; until the policy tests create an explicit realm.
+  (func (export "create_realm") (param i32) (result i32)
+    (call $create_realm (global.get $env) (local.get 0) (i32.const 352) (i32.const 356)))
+  (func (export "set_policy") (param i32) (result i32)
+    (call $set_policy (global.get $env) (i32.load (i32.const 352)) (local.get 0)))
   (func (export "create") (result i32)
     (if (call $configure (i32.const 0)) (then unreachable))
     (if (call $create_env (i32.const 8) (i32.const 0) (i32.const 8) (i32.const 12))
@@ -188,7 +198,7 @@ const WAT: &str = r#"(module
     (i32.store (i32.const 20) (call $string (local.get $ptr) (local.get $len)))
     (i32.store (i32.const 24) (i32.const 0))
     (i32.store (i32.const 56) (call $string (i32.const 116) (i32.const 7)))
-    (call $realm_run_script (global.get $env) (i32.const 0) (i32.const 16)
+    (call $realm_run_script (global.get $env) (i32.load (i32.const 352)) (i32.const 16)
       (i32.load (i32.const 56)) (i32.const 0) (i32.const 0) (i64.const -1)
       (i32.const 1) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 32)))
   ;; The deprecated import with no sandbox: the current realm.
@@ -508,6 +518,22 @@ impl Guest {
         self.call0("create")
     }
 
+    pub fn write_words(&self, offset: u32, words: &[u32]) {
+        let bytes: Vec<_> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        self.memory
+            .view(&self.store)
+            .write(offset.into(), &bytes)
+            .unwrap();
+    }
+
+    pub fn create_realm(&mut self, ptr: i32) -> i32 {
+        self.call1("create_realm", ptr)
+    }
+
+    pub fn set_policy(&mut self, ptr: i32) -> i32 {
+        self.call1("set_policy", ptr)
+    }
+
     pub fn memory_size(&self) -> u64 {
         self.memory.view(&self.store).data_size()
     }
@@ -530,7 +556,7 @@ impl Guest {
         self.call_with_source("eval", source)
     }
 
-    /// `unofficial_napi_run_script` in the env's realm; returns its status.
+    /// `unofficial_napi_run_script` in the selected realm; returns its status.
     pub fn run_script_in_realm(&mut self, source: &str) -> i32 {
         self.call_with_source("run_script_in_realm", source)
     }
