@@ -4946,18 +4946,6 @@ extern "C" int snapi_bridge_unofficial_contextify_contains_module_syntax(
   return napi_ok;
 }
 
-// A guest realm id is the value id of the realm's global (its sandbox, when
-// it has one); 0 is the env's own realm. Resolving it again on each call means
-// the bridge keeps no realm table, and the id lives as long as its value id.
-static bool ResolveRealm(SnapiEnvState& state, uint32_t realm_id, unofficial_napi_realm* realm_out) {
-  *realm_out = nullptr;
-  if (realm_id == 0) return true;
-  napi_value global = LoadValue(state, realm_id);
-  return global != nullptr &&
-         unofficial_napi_get_realm(state.env, global, realm_out) == napi_ok &&
-         *realm_out != nullptr;
-}
-
 static bool LoadCodeGenerationPolicy(SnapiEnvState& bridge,
                                      const unofficial_napi_wasm32_code_generation_policy& wire,
                                      unofficial_napi_code_generation_policy* policy) {
@@ -4970,6 +4958,18 @@ static bool LoadCodeGenerationPolicy(SnapiEnvState& bridge,
   return load(wire.check, &policy->check) &&
          load(wire.strings_message, &policy->strings_message) &&
          load(wire.wasm_message, &policy->wasm_message);
+}
+
+// A guest realm id is the value id of the realm's global (its sandbox, when
+// it has one); 0 is the env's own realm. Resolving it again on each call means
+// the bridge keeps no realm table, and the id lives as long as its value id.
+static bool ResolveRealm(SnapiEnvState& state, uint32_t realm_id, unofficial_napi_realm* realm_out) {
+  *realm_out = nullptr;
+  if (realm_id == 0) return true;
+  napi_value global = LoadValue(state, realm_id);
+  return global != nullptr &&
+         unofficial_napi_get_realm(state.env, global, realm_out) == napi_ok &&
+         *realm_out != nullptr;
 }
 
 extern "C" int snapi_bridge_unofficial_create_realm(SnapiEnvState* env_state,
