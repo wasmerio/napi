@@ -475,6 +475,8 @@ test('descriptor callbacks preserve the key, receiver and argument list without 
       assert.equal(fn.length, prefix === 'set ' ? 1 : 0);
       assert.equal(Object.hasOwn(fn, 'prototype'), false);
       assert.throws(() => Reflect.construct(fn, []), TypeError);
+      // As newTarget, fn is checked for [[Construct]] without ever being called.
+      assert.throws(() => Reflect.construct(Object, [], fn), TypeError);
       assert.deepEqual(fn.call(receiver, 1, 2), [1, 2]);
     }
   }

@@ -1446,6 +1446,10 @@ TEST_F(Test69UnofficialRealmEntry, PropertyCallbacksAreNotConstructors) {
       const methods = [instance.method, Example[token], get, set, plain.method];
       for (const method of methods) {
         if ('prototype' in method || method.call(instance) !== instance) return 'receiver';
+        // A callback throwing on new.target would still pass as a newTarget.
+        try { Reflect.construct(Object, [], method); return 'accepted as newTarget'; } catch (e) {
+          if (!(e instanceof TypeError)) return 'newTarget exception';
+        }
         try { new method(); return 'constructed'; } catch (e) {
           if (!(e instanceof TypeError)) return 'exception';
         }
