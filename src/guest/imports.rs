@@ -22,7 +22,6 @@ pub(crate) fn is_known_extension_import(name: &str) -> bool {
             | "unofficial_napi_collect_garbage"
             | "unofficial_napi_clear_script_caches"
             | "unofficial_napi_dispose_realm"
-            | "unofficial_napi_retain_scripts"
             | "unofficial_napi_memory_pressure"
             | "unofficial_napi_event_loop_checkpoint"
             | "unofficial_napi_create_uninitialized_arraybuffer"
@@ -118,7 +117,7 @@ const ENV_IMPORTS: [&str; 7] = [
 
 /// How many names [`is_known_extension_import`] accepts.
 #[cfg(test)]
-const EXTENSION_IMPORTS: usize = 84;
+const EXTENSION_IMPORTS: usize = 83;
 
 #[cfg(all(test, not(all(target_arch = "wasm32", feature = "js"))))]
 mod tests {

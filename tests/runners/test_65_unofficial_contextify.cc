@@ -77,10 +77,10 @@ unofficial_napi_realm CreateScriptIdRealm(napi_env env) {
 
 int32_t RunScriptId(napi_env env, unofficial_napi_realm realm,
                     const unofficial_napi_js_source& source, const char* filename,
-                    napi_value host, int32_t line_offset = 0) {
+                    napi_value host) {
   napi_value result = nullptr;
   EXPECT_EQ(unofficial_napi_run_script(env, realm, &source, Str(env, filename),
-                                      line_offset, 0, -1, true, false, false, host,
+                                      0, 0, -1, true, false, false, host,
                                       &result), napi_ok);
   int32_t id = 0;
   EXPECT_EQ(napi_get_value_int32(env, result, &id), napi_ok);
@@ -159,32 +159,21 @@ napi_value ProbeRealm(napi_env env, napi_callback_info info) {
 }  // namespace
 
 #if defined(NAPI_TEST_ENGINE_V8)
-TEST_F(Test65UnofficialContextify, RetainedScriptsSurviveCacheClearsForOneHost) {
+TEST_F(Test65UnofficialContextify, ClearScriptCachesForIsolateReuse) {
   EnvScope s(runtime_.get());
   auto first = CreateScriptIdRealm(s.env);
   auto second = CreateScriptIdRealm(s.env);
   ASSERT_NE(first, nullptr);
   ASSERT_NE(second, nullptr);
-  auto host = Sym(s.env, "bootstrap");
-  auto other = Sym(s.env, "bootstrap");
-  ASSERT_EQ(unofficial_napi_retain_scripts(s.env, Str(s.env, "not a symbol")),
-            napi_invalid_arg);
-  ASSERT_EQ(unofficial_napi_retain_scripts(s.env, host), napi_ok);
-
-  const auto source = unofficial_napi_js_source_from_text(Str(s.env, "scriptId()"));
-  const auto matching_text = unofficial_napi_js_source_from_text(Str(s.env, "scriptId()"));
-  const auto changed_text = unofficial_napi_js_source_from_text(Str(s.env, "scriptId();"));
-  auto retained = RunScriptId(s.env, first, source, "bootstrap.js", host);
+  auto host = Sym(s.env, "page");
+  const auto source = unofficial_napi_js_source_from_text(
+      Str(s.env, "globalThis.keep = () => 42; scriptId()"));
+  const auto script = RunScriptId(s.env, first, source, "page.js", host);
+  // Hold a live function so ordinary GC cannot account for the new id.
+  ASSERT_EQ(RunScriptId(s.env, first, source, "page.js", host), script);
+  ASSERT_EQ(unofficial_napi_clear_script_caches(nullptr), napi_invalid_arg);
   ASSERT_EQ(unofficial_napi_clear_script_caches(s.env), napi_ok);
-  EXPECT_EQ(RunScriptId(s.env, second, matching_text, "bootstrap.js", host), retained);
-  EXPECT_NE(RunScriptId(s.env, second, changed_text, "bootstrap.js", host), retained);
-  EXPECT_NE(RunScriptId(s.env, second, source, "other.js", host), retained);
-  EXPECT_NE(RunScriptId(s.env, second, source, "bootstrap.js", host, 1), retained);
-  EXPECT_NE(RunScriptId(s.env, second, source, "bootstrap.js", other), retained);
-
-  ASSERT_EQ(unofficial_napi_retain_scripts(s.env, other), napi_ok);
-  ASSERT_EQ(unofficial_napi_clear_script_caches(s.env), napi_ok);
-  EXPECT_NE(RunScriptId(s.env, second, source, "bootstrap.js", host), retained);
+  EXPECT_NE(RunScriptId(s.env, second, source, "page.js", host), script);
 }
 #endif
 

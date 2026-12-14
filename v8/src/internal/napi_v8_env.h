@@ -10,7 +10,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -120,18 +119,6 @@ struct napi_realm_frame__ {
   // callback's realm is V8's current context already, and its function keeps
   // it alive.
   v8::Global<v8::Context> entered;
-};
-
-// Only this env's owner accesses its trusted bootstrap scripts. A retained
-// unbound script can be bound to each new context without keeping it alive.
-struct RetainedScript {
-  v8::Global<v8::String> source;
-  v8::Global<v8::String> filename;
-  v8::Global<v8::UnboundScript> script;
-};
-struct RetainedScripts {
-  v8::Global<v8::Symbol> host;
-  std::unordered_multimap<int, RetainedScript> scripts;
 };
 
 struct napi_env__ {
@@ -244,7 +231,6 @@ struct napi_env__ {
   v8::Global<v8::Function> promise_reject_callback;
   std::array<v8::Global<v8::Function>, 4> promise_hooks;
   // The realms this env made, live or awaiting release.
-  RetainedScripts retained_scripts;
   std::vector<std::unique_ptr<unofficial_napi_realm__>> realms;
 
 #if defined(NAPI_ENABLE_LIFETIME_TRACKER) && defined(NAPI_ENABLE_LIFETIME_PERIODIC_STATS)

@@ -4965,15 +4965,6 @@ extern "C" int snapi_bridge_unofficial_contextify_dispose(SnapiEnvState* state, 
   return unofficial_napi_dispose_realm(bridge->env, realm);
 }
 
-extern "C" int snapi_bridge_unofficial_contextify_retain_scripts(SnapiEnvState* state, uint32_t host_id) {
-  BridgeEnvScope env_scope(state);
-  auto* bridge = env_scope.get();
-  if (bridge == nullptr || host_id == 0) return napi_invalid_arg;
-  napi_value host = LoadValue(*bridge, host_id);
-  if (host == nullptr) return napi_invalid_arg;
-  return unofficial_napi_retain_scripts(bridge->env, host);
-}
-
 extern "C" int snapi_bridge_unofficial_create_realm(SnapiEnvState* env_state,
                                                     uint32_t sandbox_id,
                                                     uint32_t name_id,

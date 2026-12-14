@@ -366,7 +366,6 @@ unsafe extern "C" {
     // valid only while its scope frame is open.
 
     pub fn snapi_bridge_unofficial_contextify_dispose(env: SnapiEnv, key_id: u32) -> i32;
-    pub fn snapi_bridge_unofficial_contextify_retain_scripts(env: SnapiEnv, host_id: u32) -> i32;
     pub fn snapi_bridge_unofficial_create_realm(
         env: SnapiEnv,
         sandbox_id: u32,

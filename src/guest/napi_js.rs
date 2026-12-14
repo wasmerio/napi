@@ -1818,14 +1818,6 @@ fn guest_unofficial_napi_dispose_realm(
     unsafe { crate::snapi_js::host_js_dispose_realm(handle, key) }
 }
 
-fn guest_unofficial_napi_retain_scripts(
-    _env: FunctionEnvMut<NapiEnv>,
-    _napi_env: u32,
-    _host: u32,
-) -> i32 {
-    9
-}
-
 // A guest realm id is the value id of the realm's global (its sandbox, when it
 // has one); 0 means the env's own realm.
 
@@ -6067,7 +6059,6 @@ pub fn register_napi_imports(
         "unofficial_napi_memory_pressure" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_memory_pressure),
         "unofficial_napi_clear_script_caches" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_clear_script_caches),
         "unofficial_napi_dispose_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_dispose_realm),
-        "unofficial_napi_retain_scripts" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_retain_scripts),
         "unofficial_napi_event_loop_checkpoint" => event_loop_checkpoint_import(store, fe),
         "unofficial_napi_create_uninitialized_arraybuffer" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_create_uninitialized_arraybuffer),
         "unofficial_napi_acquire_buffer_lease" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_acquire_buffer_lease),

@@ -1281,10 +1281,6 @@ extern "C"
         return env == nullptr ? napi_invalid_arg : napi_generic_failure;
     }
 
-    napi_status NAPI_CDECL unofficial_napi_retain_scripts(napi_env env, napi_value)
-    {
-        return env == nullptr ? napi_invalid_arg : napi_generic_failure;
-    }
     napi_status NAPI_CDECL unofficial_napi_create_realm(
         napi_env env,
         const unofficial_napi_realm_options *options_or_null,
