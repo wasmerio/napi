@@ -67,6 +67,7 @@ fn guest_napi_wasm_init_env(mut env: FunctionEnvMut<NapiEnv>) -> i32 {
                 guest_heap_ctx,
                 webassembly_policy,
                 resource_limits,
+                std::ptr::null(),
                 &mut snapi_env_state,
             )
         }
@@ -279,6 +280,7 @@ fn guest_unofficial_napi_create_env(
         max_old_generation_size_in_bytes,
         code_range_size_in_bytes,
         stack_limit,
+        code_generation,
     ) = if options_ptr != 0 {
         let Some(options) = abi::read_env_create(&mut env, options_ptr) else {
             return 1;
@@ -290,9 +292,10 @@ fn guest_unofficial_napi_create_env(
             options.max_old_generation_size_in_bytes,
             options.code_range_size_in_bytes,
             options.stack_limit,
+            options.code_generation,
         )
     } else {
-        (0, 0, 0, 0, 0, 0)
+        (0, 0, 0, 0, 0, 0, None)
     };
 
     // A managed instance's isolate posts its V8 work to the instance lane.
@@ -334,6 +337,9 @@ fn guest_unofficial_napi_create_env(
             guest_heap_ctx,
             webassembly_policy,
             resource_limits,
+            code_generation
+                .as_ref()
+                .map_or(std::ptr::null(), std::ptr::from_ref),
             &mut snapi_env_state,
         )
     };
@@ -1572,6 +1578,10 @@ fn guest_unofficial_napi_create_realm(
             i32::from(options.allow_code_gen_strings),
             i32::from(options.allow_code_gen_wasm),
             i32::from(options.own_microtask_queue),
+            options
+                .code_generation
+                .as_ref()
+                .map_or(std::ptr::null(), std::ptr::from_ref),
             &mut realm_id,
             &mut global_id,
         )
@@ -1603,27 +1613,20 @@ fn guest_unofficial_napi_get_realm(
     status
 }
 
-#[allow(clippy::too_many_arguments)]
 fn guest_unofficial_napi_set_realm_code_generation(
-    env: FunctionEnvMut<NapiEnv>,
+    mut env: FunctionEnvMut<NapiEnv>,
     napi_env: u32,
     key_or_null: u32,
-    allow_strings: i32,
-    allow_wasm: i32,
-    strings_message: u32,
-    wasm_message: u32,
-    check: u32,
+    policy_ptr: u32,
 ) -> i32 {
-    let env_handle = snapi_env(&env, napi_env);
+    let Some(policy) = abi::read_code_generation(&mut env, policy_ptr) else {
+        return 1;
+    };
     unsafe {
         snapi_bridge_unofficial_contextify_set_code_generation(
-            env_handle,
+            snapi_env(&env, napi_env),
             key_or_null,
-            allow_strings,
-            allow_wasm,
-            strings_message,
-            wasm_message,
-            check,
+            policy.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
         )
     }
 }

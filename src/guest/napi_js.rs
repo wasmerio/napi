@@ -516,6 +516,7 @@ fn guest_unofficial_napi_create_env(
         max_old_generation_size_in_bytes,
         code_range_size_in_bytes,
         stack_limit,
+        code_generation,
     ) = if options_ptr != 0 {
         let Some(options) = abi::read_env_create(&mut env, options_ptr) else {
             return 1;
@@ -527,9 +528,10 @@ fn guest_unofficial_napi_create_env(
             options.max_old_generation_size_in_bytes,
             options.code_range_size_in_bytes,
             options.stack_limit,
+            options.code_generation,
         )
     } else {
-        (0, 0, 0, 0, 0, 0)
+        (0, 0, 0, 0, 0, 0, None)
     };
 
     let webassembly_policy = env.data().webassembly.bridge_code();
@@ -546,6 +548,9 @@ fn guest_unofficial_napi_create_env(
             std::ptr::null(),
             webassembly_policy,
             env.data().resource_limits_flag(),
+            code_generation
+                .as_ref()
+                .map_or(std::ptr::null(), std::ptr::from_ref),
             &mut snapi_env_state,
         )
     };
@@ -1829,6 +1834,10 @@ fn guest_unofficial_napi_create_realm(
             i32::from(options.allow_code_gen_strings),
             i32::from(options.allow_code_gen_wasm),
             i32::from(options.own_microtask_queue),
+            options
+                .code_generation
+                .as_ref()
+                .map_or(std::ptr::null(), std::ptr::from_ref),
             &mut realm,
             &mut global,
         )
@@ -1862,16 +1871,11 @@ fn guest_unofficial_napi_get_realm(
 }
 
 // No per-context code generation gate for a guest of the host's JS engine.
-#[allow(clippy::too_many_arguments)]
 fn guest_unofficial_napi_set_realm_code_generation(
     _env: FunctionEnvMut<NapiEnv>,
     _napi_env: u32,
     _key_or_null: u32,
-    _allow_strings: i32,
-    _allow_wasm: i32,
-    _strings_message: u32,
-    _wasm_message: u32,
-    _check: u32,
+    _policy: u32,
 ) -> i32 {
     9
 }

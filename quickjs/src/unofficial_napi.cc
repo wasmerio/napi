@@ -324,8 +324,9 @@ extern "C"
         unofficial_napi_env_owner *owner_out)
     {
         if (options != nullptr &&
-            (options->size < sizeof(unofficial_napi_env_create_options) ||
-             options->version != UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_VERSION))
+            !(options->version == 1 && options->size >= UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_V1_SIZE) &&
+            !(options->version == UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_VERSION &&
+              options->size >= sizeof(*options)))
         {
             // A truncated descriptor cannot transfer ownership of a field it
             // does not contain.
@@ -334,6 +335,12 @@ extern "C"
 
         unofficial_napi_guest_heap guest_heap =
             options != nullptr ? options->guest_heap : nullptr;
+        if (options && options->version >= 2 && options->code_generation)
+        {
+            if (guest_heap != nullptr)
+                napi_host_guest_heap_release(guest_heap);
+            return napi_generic_failure;
+        }
         if (env_out == nullptr || owner_out == nullptr)
         {
             if (guest_heap != nullptr)
@@ -1281,10 +1288,13 @@ extern "C"
         unofficial_napi_realm_options_init(&options);
         if (options_or_null != nullptr)
         {
-            if (options_or_null->size < sizeof(options) ||
-                options_or_null->version != UNOFFICIAL_NAPI_REALM_OPTIONS_VERSION)
+            const bool v1 = options_or_null->version == 1;
+            if (!v1 && options_or_null->version != UNOFFICIAL_NAPI_REALM_OPTIONS_VERSION)
                 return napi_invalid_arg;
-            options = *options_or_null;
+            const auto bytes = v1 ? UNOFFICIAL_NAPI_REALM_OPTIONS_V1_SIZE : sizeof(options);
+            if (options_or_null->size < bytes) return napi_invalid_arg;
+            std::memcpy(&options, options_or_null, bytes);
+            if (options.code_generation) return napi_generic_failure;
         }
         // Like NAPI_QUICKJS_RETURN_IF_TERMINATING: this can run JS (a getter,
         // a proxy trap).
@@ -1305,7 +1315,7 @@ extern "C"
 
     // No per-context code generation gate in this engine.
     napi_status NAPI_CDECL unofficial_napi_set_realm_code_generation(
-        napi_env env, unofficial_napi_realm, bool, bool, napi_value, napi_value, napi_value)
+        napi_env env, unofficial_napi_realm, const unofficial_napi_code_generation_policy*)
     {
         return env == nullptr ? napi_invalid_arg : napi_generic_failure;
     }

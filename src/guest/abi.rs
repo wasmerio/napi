@@ -21,7 +21,7 @@ struct Wasm32RuntimeOptionsV1 {
 }
 
 #[repr(C)]
-struct Wasm32EnvCreateOptionsV1 {
+struct Wasm32EnvCreateOptionsV2 {
     size: u32,
     version: u32,
     total_memory: u64,
@@ -31,6 +31,8 @@ struct Wasm32EnvCreateOptionsV1 {
     code_range_size_in_bytes: u32,
     stack_limit: u32,
     guest_heap: u32,
+    // v1 ends in four padding bytes here. Never interpret them as a pointer.
+    code_generation: u32,
 }
 
 #[repr(C)]
@@ -134,7 +136,7 @@ struct Wasm32RealmOptionsV1 {
 
 const JS_SOURCE_SIZE: usize = std::mem::size_of::<Wasm32JsSource>();
 const RUNTIME_OPTIONS_SIZE: usize = std::mem::size_of::<Wasm32RuntimeOptionsV1>();
-const ENV_CREATE_PREFIX_SIZE: usize = std::mem::size_of::<Wasm32EnvCreateOptionsV1>();
+const ENV_CREATE_PREFIX_SIZE: usize = std::mem::size_of::<Wasm32EnvCreateOptionsV2>();
 const BYTECODE_OPEN_V1_SIZE: usize = std::mem::size_of::<Wasm32BytecodeOpenOptionsV1>();
 const BYTECODE_OPEN_V2_SIZE: usize = std::mem::size_of::<Wasm32BytecodeOpenOptionsV2>();
 const MODULE_CREATE_V1_SIZE: usize = std::mem::size_of::<Wasm32ModuleCreateOptionsV1>();
@@ -226,7 +228,44 @@ pub(crate) fn read_output_header(
         .then_some(size)
 }
 
+// Host copy of the wasm32 descriptor. No borrowed guest memory crosses
+// the bridge. Handle fields are resolved in the receiving env.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CodeGenerationPolicy {
+    allow_strings: u8,
+    allow_wasm: u8,
+    reserved: [u8; 2],
+    check: u32,
+    strings_message: u32,
+    wasm_message: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<CodeGenerationPolicy>() == 16);
+
+pub(crate) fn read_code_generation(
+    env: &mut FunctionEnvMut<NapiEnv>,
+    ptr: u32,
+) -> Option<Option<CodeGenerationPolicy>> {
+    if ptr == 0 {
+        return Some(None);
+    }
+    let bytes = read_guest_bytes(env, ptr, std::mem::size_of::<CodeGenerationPolicy>())?;
+    if bytes[0] > 1 || bytes[1] > 1 {
+        return None;
+    }
+    Some(Some(CodeGenerationPolicy {
+        allow_strings: bytes[0],
+        allow_wasm: bytes[1],
+        reserved: [0; 2],
+        check: u32_at(&bytes, 4)?,
+        strings_message: u32_at(&bytes, 8)?,
+        wasm_message: u32_at(&bytes, 12)?,
+    }))
+}
+
 pub(crate) struct EnvCreate {
+    pub code_generation: Option<CodeGenerationPolicy>,
     pub total_memory: u64,
     pub constrained_memory: u64,
     pub max_young_generation_size_in_bytes: u32,
@@ -278,23 +317,37 @@ pub(crate) fn read_env_create(
     env: &mut FunctionEnvMut<NapiEnv>,
     guest_ptr: u32,
 ) -> Option<EnvCreate> {
-    let bytes = read_versioned(env, guest_ptr, ENV_CREATE_PREFIX_SIZE, 1)?;
+    let (version, bytes) = read_grown(env, guest_ptr, &[ENV_CREATE_PREFIX_SIZE; 2])?;
+    let code_generation = if version == 2 {
+        let ptr = u32_at(
+            &bytes,
+            std::mem::offset_of!(Wasm32EnvCreateOptionsV2, code_generation),
+        )?;
+        let policy = read_code_generation(env, ptr)?;
+        if policy.is_some_and(|p| p.check != 0 || p.strings_message != 0 || p.wasm_message != 0) {
+            return None;
+        }
+        policy
+    } else {
+        None
+    };
     // A raw guest pointer is not an unofficial_napi_guest_heap provider
     // resource. Wasmer injects its own guest-heap owner after decoding, so a
     // non-null wire field is rejected rather than silently discarded.
     if u32_at(
         &bytes,
-        std::mem::offset_of!(Wasm32EnvCreateOptionsV1, guest_heap),
+        std::mem::offset_of!(Wasm32EnvCreateOptionsV2, guest_heap),
     )? != 0
     {
         return None;
     }
     Some(EnvCreate {
+        code_generation,
         total_memory: u64::from_le_bytes(
             bytes
                 .get(
-                    std::mem::offset_of!(Wasm32EnvCreateOptionsV1, total_memory)
-                        ..std::mem::offset_of!(Wasm32EnvCreateOptionsV1, total_memory) + 8,
+                    std::mem::offset_of!(Wasm32EnvCreateOptionsV2, total_memory)
+                        ..std::mem::offset_of!(Wasm32EnvCreateOptionsV2, total_memory) + 8,
                 )?
                 .try_into()
                 .ok()?,
@@ -302,27 +355,27 @@ pub(crate) fn read_env_create(
         constrained_memory: u64::from_le_bytes(
             bytes
                 .get(
-                    std::mem::offset_of!(Wasm32EnvCreateOptionsV1, constrained_memory)
-                        ..std::mem::offset_of!(Wasm32EnvCreateOptionsV1, constrained_memory) + 8,
+                    std::mem::offset_of!(Wasm32EnvCreateOptionsV2, constrained_memory)
+                        ..std::mem::offset_of!(Wasm32EnvCreateOptionsV2, constrained_memory) + 8,
                 )?
                 .try_into()
                 .ok()?,
         ),
         max_young_generation_size_in_bytes: u32_at(
             &bytes,
-            std::mem::offset_of!(Wasm32EnvCreateOptionsV1, max_young_generation_size_in_bytes),
+            std::mem::offset_of!(Wasm32EnvCreateOptionsV2, max_young_generation_size_in_bytes),
         )?,
         max_old_generation_size_in_bytes: u32_at(
             &bytes,
-            std::mem::offset_of!(Wasm32EnvCreateOptionsV1, max_old_generation_size_in_bytes),
+            std::mem::offset_of!(Wasm32EnvCreateOptionsV2, max_old_generation_size_in_bytes),
         )?,
         code_range_size_in_bytes: u32_at(
             &bytes,
-            std::mem::offset_of!(Wasm32EnvCreateOptionsV1, code_range_size_in_bytes),
+            std::mem::offset_of!(Wasm32EnvCreateOptionsV2, code_range_size_in_bytes),
         )?,
         stack_limit: u32_at(
             &bytes,
-            std::mem::offset_of!(Wasm32EnvCreateOptionsV1, stack_limit),
+            std::mem::offset_of!(Wasm32EnvCreateOptionsV2, stack_limit),
         )?,
     })
 }
@@ -578,6 +631,7 @@ pub(crate) fn read_module_hooks(
 /// guest napi_value ids; 0 means NULL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RealmOptions {
+    pub code_generation: Option<CodeGenerationPolicy>,
     pub sandbox_or_null: u32,
     pub name: u32,
     pub origin: u32,
@@ -591,6 +645,7 @@ impl Default for RealmOptions {
     /// The defaults of `unofficial_napi_realm_options_init`.
     fn default() -> Self {
         Self {
+            code_generation: None,
             sandbox_or_null: 0,
             name: 0,
             origin: 0,
@@ -612,9 +667,19 @@ pub(crate) fn read_realm_options(
     if guest_ptr == 0 {
         return Some(RealmOptions::default());
     }
-    let bytes = read_versioned(env, guest_ptr, REALM_OPTIONS_SIZE, 1)?;
+    let (version, bytes) = read_grown(
+        env,
+        guest_ptr,
+        &[REALM_OPTIONS_SIZE, REALM_OPTIONS_SIZE + 4],
+    )?;
+    let code_generation = if version == 2 {
+        read_code_generation(env, u32_at(&bytes, REALM_OPTIONS_SIZE)?)?
+    } else {
+        None
+    };
     let flag = |offset: usize| bytes.get(offset).map(|byte| *byte != 0);
     Some(RealmOptions {
+        code_generation,
         sandbox_or_null: u32_at(
             &bytes,
             std::mem::offset_of!(Wasm32RealmOptionsV1, sandbox_or_null),

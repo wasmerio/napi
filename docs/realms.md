@@ -70,8 +70,9 @@ napi_status unofficial_napi_compile_function(napi_env env, unofficial_napi_realm
   - A sandbox belongs to at most one realm. The env's own global may still be
     one.
   - Options: sandbox, name, origin, host-defined option id, the two
-    code-generation flags and an own microtask queue. Each provider honors
-    only some of them, and accepts and ignores the rest:
+    code-generation flags and an own microtask queue. A provider ignores
+    unsupported version 1 options. A non-null version 2 policy requires
+    enforcement and fails on providers without it.
 
     | Option | V8 | QuickJS | host-JS |
     |---|---|---|---|
@@ -81,6 +82,7 @@ napi_status unofficial_napi_compile_function(napi_env env, unofficial_napi_realm
     | `own_microtask_queue` | yes | no | no |
     | `allow_code_gen_wasm` | yes | no | no |
     | `name`, `origin` | no | no | no |
+    | `code_generation` (v2) | yes | rejected | rejected |
 
     With `allow_code_gen_strings` false, V8 makes `eval` and the `Function`
     constructors throw an `EvalError` in the realm. With `allow_code_gen_wasm`
@@ -376,11 +378,20 @@ between the engines:
     last copy, and a script it starts in the realm copies the sandbox in
     again, over the running script's global writes to the same names.
   - host-JS evaluates against the sandbox with `with`.
-- **Code generation per realm.** Only V8 enforces `allow_code_gen_wasm`,
-  through an isolate-wide `AllowWasmCodeGenerationCallback` that reads it
-  from the realm's record, as Node does. There is no call to change a
-  realm's code-generation policy after it is created, which a browser needs
-  because CSP arrives with the response.
+- **Code generation per realm.** A creator's `allow_code_gen_strings` and
+  `allow_code_gen_wasm` remain hard limits. Version 2 of the env and realm
+  options also accepts `code_generation`, an initial document policy.
+  At env creation only the two flags can be set, since no JS handles exist.
+  A child realm can also receive a check function and error messages.
+  V8 applies the policy before exposing the context. Version 1 descriptors
+  still work without an initial policy.
+- Pass the same `unofficial_napi_code_generation_policy` type to
+  `unofficial_napi_set_realm_code_generation(env, realm, &policy)` for a
+  live document, for example after a CSP meta element. A null realm selects
+  the main context. A null policy restores the creator's limits. A check can
+  report a violation or approve a specific source within those limits.
+  Unrestricted string compilation skips the check. The host's WebAssembly
+  policy and code budget still apply.
 
 ## History
 

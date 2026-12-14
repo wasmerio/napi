@@ -3924,12 +3924,21 @@ extern "C" int snapi_bridge_unofficial_create_env_with_options(
     const void* guest_heap_ctx,
     uint32_t webassembly_policy,
     uint32_t resource_limits,
+    const unofficial_napi_wasm32_code_generation_policy* initial,
     SnapiEnvState** env_out) {
   unofficial_napi_env_create_options options{};
+  unofficial_napi_code_generation_policy policy{};
+  if (initial != nullptr) {
+    // The guest decoder rejects JS handles before env creation.
+    policy.allow_strings = initial->allow_strings != 0;
+    policy.allow_wasm = initial->allow_wasm != 0;
+    options.code_generation = &policy;
+  }
   // The guest-provided stack limit is a Wasm linear-memory address, not a
   // native stack address for the host thread running V8.
   options.stack_limit = NativeStackLimit();
   const bool has_options =
+      initial != nullptr ||
       max_young_generation_size_in_bytes > 0 ||
       max_old_generation_size_in_bytes > 0 ||
       code_range_size_in_bytes > 0 ||
@@ -4949,6 +4958,20 @@ static bool ResolveRealm(SnapiEnvState& state, uint32_t realm_id, unofficial_nap
          *realm_out != nullptr;
 }
 
+static bool LoadCodeGenerationPolicy(SnapiEnvState& bridge,
+                                     const unofficial_napi_wasm32_code_generation_policy& wire,
+                                     unofficial_napi_code_generation_policy* policy) {
+  auto load = [&](uint32_t id, napi_value* out) {
+    *out = id ? LoadValue(bridge, id) : nullptr;
+    return !id || *out != nullptr;
+  };
+  policy->allow_strings = wire.allow_strings != 0;
+  policy->allow_wasm = wire.allow_wasm != 0;
+  return load(wire.check, &policy->check) &&
+         load(wire.strings_message, &policy->strings_message) &&
+         load(wire.wasm_message, &policy->wasm_message);
+}
+
 extern "C" int snapi_bridge_unofficial_create_realm(SnapiEnvState* env_state,
                                                     uint32_t sandbox_id,
                                                     uint32_t name_id,
@@ -4957,6 +4980,7 @@ extern "C" int snapi_bridge_unofficial_create_realm(SnapiEnvState* env_state,
                                                     int32_t allow_code_gen_strings,
                                                     int32_t allow_code_gen_wasm,
                                                     int32_t own_microtask_queue,
+                                                    const unofficial_napi_wasm32_code_generation_policy* initial,
                                                     uint32_t* realm_out,
                                                     uint32_t* global_out) {
   BridgeEnvScope env_scope(env_state);
@@ -4974,6 +4998,11 @@ extern "C" int snapi_bridge_unofficial_create_realm(SnapiEnvState* env_state,
       !load_optional(origin_id, &options.origin) ||
       !load_optional(host_defined_option_id, &options.host_defined_option_id)) {
     return napi_invalid_arg;
+  }
+  unofficial_napi_code_generation_policy policy{};
+  if (initial != nullptr) {
+    if (!LoadCodeGenerationPolicy(*bridge_state, *initial, &policy)) return napi_invalid_arg;
+    options.code_generation = &policy;
   }
   options.allow_code_gen_strings = allow_code_gen_strings != 0;
   options.allow_code_gen_wasm = allow_code_gen_wasm != 0;
@@ -5004,23 +5033,17 @@ extern "C" int snapi_bridge_unofficial_get_realm(SnapiEnvState* env_state,
 }
 
 extern "C" int snapi_bridge_unofficial_contextify_set_code_generation(
-    SnapiEnvState* state, uint32_t key_id, int allow_strings, int allow_wasm,
-    uint32_t strings_message_id, uint32_t wasm_message_id, uint32_t check_id) {
+    SnapiEnvState* state, uint32_t key_id,
+    const unofficial_napi_wasm32_code_generation_policy* wire) {
   BridgeEnvScope env_scope(state);
   auto* bridge = env_scope.get();
-  if (bridge == nullptr) return napi_invalid_arg;
-  // Id 0 is null (the env's own context; keep the message; no check).
-  auto load = [&](uint32_t id, napi_value* out) {
-    *out = id ? LoadValue(*bridge, id) : nullptr;
-    return !id || *out != nullptr;
-  };
   unofficial_napi_realm realm;
-  napi_value strings_message, wasm_message, check;
-  if (!ResolveRealm(*bridge, key_id, &realm) || !load(strings_message_id, &strings_message) ||
-      !load(wasm_message_id, &wasm_message) || !load(check_id, &check))
+  unofficial_napi_code_generation_policy policy{};
+  if (!bridge || !ResolveRealm(*bridge, key_id, &realm) ||
+      (wire && !LoadCodeGenerationPolicy(*bridge, *wire, &policy))) {
     return napi_invalid_arg;
-  return unofficial_napi_set_realm_code_generation(bridge->env, realm, allow_strings != 0,
-      allow_wasm != 0, strings_message, wasm_message, check);
+  }
+  return unofficial_napi_set_realm_code_generation(bridge->env, realm, wire ? &policy : nullptr);
 }
 
 // The scope token is the provider's; the bridge keeps no scope table.

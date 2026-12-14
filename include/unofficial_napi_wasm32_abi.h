@@ -27,6 +27,30 @@ typedef struct {
 } unofficial_napi_wasm32_env_create_options_v1;
 
 typedef struct {
+  uint8_t allow_strings;
+  uint8_t allow_wasm;
+  uint8_t reserved[2];
+  uint32_t check;
+  uint32_t strings_message;
+  uint32_t wasm_message;
+} unofficial_napi_wasm32_code_generation_policy;
+
+// On wasm32 the policy pointer occupies the four padding bytes of v1.
+// Only version 2 may read it.
+typedef struct {
+  uint32_t size;
+  uint32_t version;
+  uint64_t total_memory;
+  uint64_t constrained_memory;
+  uint32_t max_young_generation_size_in_bytes;
+  uint32_t max_old_generation_size_in_bytes;
+  uint32_t code_range_size_in_bytes;
+  uint32_t stack_limit;
+  uint32_t guest_heap;
+  uint32_t code_generation;
+} unofficial_napi_wasm32_env_create_options_v2;
+
+typedef struct {
   uint32_t size;
   uint32_t version;
   uint32_t data;
@@ -102,7 +126,15 @@ typedef struct {
   uint8_t reserved;
 } unofficial_napi_wasm32_realm_options_v1;
 
+typedef struct {
+  unofficial_napi_wasm32_realm_options_v1 base;
+  uint32_t code_generation;
+} unofficial_napi_wasm32_realm_options_v2;
+
 #if defined(__cplusplus)
+static_assert(sizeof(unofficial_napi_wasm32_env_create_options_v2) == 48);
+static_assert(sizeof(unofficial_napi_wasm32_realm_options_v2) == 32);
+static_assert(sizeof(unofficial_napi_wasm32_code_generation_policy) == 16);
 static_assert(sizeof(unofficial_napi_wasm32_runtime_options_v1) == 16);
 static_assert(sizeof(unofficial_napi_wasm32_env_create_options_v1) == 48);
 static_assert(sizeof(unofficial_napi_wasm32_env_hooks_v1) == 32);
@@ -114,6 +146,12 @@ static_assert(sizeof(unofficial_napi_wasm32_module_create_options_v2) == 44);
 static_assert(sizeof(unofficial_napi_wasm32_module_hooks_v1) == 16);
 static_assert(sizeof(unofficial_napi_wasm32_realm_options_v1) == 28);
 #else
+_Static_assert(sizeof(unofficial_napi_wasm32_env_create_options_v2) == 48,
+               "wasm32 env_create_options_v2 wire layout changed");
+_Static_assert(sizeof(unofficial_napi_wasm32_realm_options_v2) == 32,
+               "wasm32 realm_options_v2 wire layout changed");
+_Static_assert(sizeof(unofficial_napi_wasm32_code_generation_policy) == 16,
+               "wasm32 code_generation_policy wire layout changed");
 _Static_assert(sizeof(unofficial_napi_wasm32_runtime_options_v1) == 16,
                "wasm32 runtime-options wire layout changed");
 _Static_assert(sizeof(unofficial_napi_wasm32_env_create_options_v1) == 48,

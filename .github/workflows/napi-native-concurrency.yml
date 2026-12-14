@@ -108,7 +108,7 @@ jobs:
         run: >-
           ./cargo-standalone.sh test --locked --lib
           --test guest_callbacks --test guest_cache_callbacks --test guest_c_strings
-          --test guest_memory --test guest_memory_pressure
+          --test guest_memory --test guest_memory_pressure --test guest_code_generation
           --test guest_lazy_properties --test message_memory
 
       # V8 heap exhaustion in budgeted WAT guests: each must stop its own
