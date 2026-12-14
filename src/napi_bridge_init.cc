@@ -65,6 +65,8 @@ static_assert(static_cast<uint32_t>(NapiWebAssemblyPolicy::kRestricted) == 0);
 static_assert(static_cast<uint32_t>(NapiWebAssemblyPolicy::kAllowUnmetered) == 1);
 static_assert(static_cast<uint32_t>(NapiWebAssemblyPolicy::kAllowMetered) == 2);
 
+static napi_value generic_wasm_callback(napi_env env, napi_callback_info info);
+
 namespace {
 
 // Only shared registry/message ownership lives under this lock. Never enter
@@ -397,12 +399,16 @@ struct SnapiEnvState {
   // env id the callback is invoked with, so they belong to the env.
   std::unordered_map<uint32_t, CbRegistration> cb_registry;
   uint32_t next_cb_reg_id = 1;
-  std::vector<std::unique_ptr<CallbackBinding>> callback_bindings;
+  std::unordered_map<CallbackBinding*, std::unique_ptr<CallbackBinding>> callback_bindings;
+  uint64_t callback_bindings_made = 0;
+  uint64_t callback_bindings_freed = 0;
 };
 
 struct CallbackBinding {
   SnapiEnvState* state = nullptr;
   uint32_t reg_id = 0;
+  // Live functions whose data this is (retained by their payloads).
+  uint32_t functions = 0;
 };
 
 // Never destroyed: static destructors race concurrent env teardown at process
@@ -502,11 +508,37 @@ HandleTable& g_message_handles = *new HandleTable();
 
 CallbackBinding* RegisterCallbackBinding(SnapiEnvState* state, uint32_t reg_id) {
   if (state == nullptr || reg_id == 0) return nullptr;
-  // The caller reserved the binding (ReserveBindings); bindings live until the
-  // agent is released, which returns the charge.
-  state->callback_bindings.push_back(
-      std::make_unique<CallbackBinding>(CallbackBinding{state, reg_id}));
-  return state->callback_bindings.back().get();
+  // The caller reserved one binding. If a provider call fails before
+  // creating a function, teardown still owns and releases the binding.
+  auto binding = std::make_unique<CallbackBinding>(CallbackBinding{state, reg_id, 0});
+  auto* result = binding.get();
+  state->callback_bindings.emplace(result, std::move(binding));
+  ++state->callback_bindings_made;
+  return result;
+}
+
+// The getter and setter of one accessor share a registration. Each live
+// function holds a reference, so keeping either alive keeps both callable.
+void RetainCallbackBinding(void* data) {
+  ++static_cast<CallbackBinding*>(data)->functions;
+}
+
+// Called from a first-pass weak callback on the isolate thread. Only
+// release bookkeeping here. No JavaScript or other V8 calls are permitted.
+void ReleaseCallbackBinding(void* data) {
+  auto* binding = static_cast<CallbackBinding*>(data);
+  if (--binding->functions != 0) return;
+  auto* state = binding->state;
+  if (state->cb_registry.erase(binding->reg_id)) state->agent->bookkeeping.Release();
+  state->agent->bookkeeping.Release();
+  ++state->callback_bindings_freed;
+  state->callback_bindings.erase(binding);
+}
+
+void InstallCallbackBindingHooks(SnapiEnvState* state) {
+  state->env->bridge_callback = generic_wasm_callback;
+  state->env->retain_callback_binding = RetainCallbackBinding;
+  state->env->release_callback_binding = ReleaseCallbackBinding;
 }
 
 SnapiEnvState* LookupEnvState(SnapiEnvState* env_state) {
@@ -1008,6 +1040,11 @@ napi_status DisposeBridgeState(SnapiEnvState* state) {
     agent->callback_invocations.clear();
     agent->next_callback_invocation_id = 1;
     for (SnapiEnvState* env_state : agent->envs) {
+      // The bindings must remain usable during finalizers. Their table
+      // is cleared only after isolate teardown.
+      env_state->env->bridge_callback = nullptr;
+      env_state->env->retain_callback_binding = nullptr;
+      env_state->env->release_callback_binding = nullptr;
       env_state->cb_registry.clear();
       env_state->next_cb_reg_id = 1;
     }
@@ -1068,6 +1105,7 @@ SnapiEnvState* NewAgentWithPrincipalEnv(napi_env env, unofficial_napi_env_owner 
   agent->envs.push_back(state);
   state->agent = agent;
   state->env = env;
+  InstallCallbackBindingHooks(state);
   { std::lock_guard<std::mutex> lock(g_mu); g_envs.insert(state); }
   AdoptOnThisThread(state);
   return state;
@@ -1084,6 +1122,24 @@ SnapiEnvState* NewAgentWithPrincipalEnv(napi_env env, unofficial_napi_env_owner 
 // runs. Returns 0 once the platform exists, since the pool is fixed then.
 extern "C" int snapi_bridge_set_v8_worker_thread_count(uint32_t count) {
   return EdgeV8Platform::SetWorkerThreadCount(static_cast<int>(count)) ? 1 : 0;
+}
+
+// Host-only diagnostic: the callback records of this thread's live envs,
+// summed: out[0] registrations, out[1] bindings, out[2] function payloads,
+// out[3] bindings made, out[4] bindings freed, out[5] envs.
+extern "C" void snapi_bridge_callback_record_counts(uint64_t* out) {
+  if (out == nullptr) return;
+  for (int i = 0; i < 6; ++i) out[i] = 0;
+  if (t_owned_envs == nullptr) return;
+  for (SnapiEnvState* state : *t_owned_envs) {
+    if (state->env == nullptr) continue;
+    out[0] += state->cb_registry.size();
+    out[1] += state->callback_bindings.size();
+    out[2] += state->env->callback_payloads;
+    out[3] += state->callback_bindings_made;
+    out[4] += state->callback_bindings_freed;
+    out[5] += 1;
+  }
 }
 
 extern "C" int snapi_bridge_init() {
@@ -3328,7 +3384,6 @@ extern "C" int snapi_bridge_new_instance(SnapiEnvState* env_state, uint32_t ctor
 // ============================================================
 
 // Forward declaration (defined below in callback system section)
-static napi_value generic_wasm_callback(napi_env env, napi_callback_info info);
 
 extern "C" int snapi_bridge_define_properties(SnapiEnvState* env_state, uint32_t obj_id,
                                               uint32_t prop_count,
