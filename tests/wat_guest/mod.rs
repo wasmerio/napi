@@ -154,10 +154,9 @@ const WAT: &str = r#"(module
     (call $create_realm (global.get $env) (local.get 0) (i32.const 352) (i32.const 356)))
   (func (export "set_policy") (param i32) (result i32)
     (call $set_policy (global.get $env) (i32.load (i32.const 352)) (local.get 0)))
-  (func (export "create") (result i32) (call $create (i32.const 0)))
-  (func $create (export "create_with_options") (param $options i32) (result i32)
+  (func (export "create") (result i32)
     (if (call $configure (i32.const 0)) (then unreachable))
-    (if (call $create_env (i32.const 8) (local.get $options) (i32.const 8) (i32.const 12))
+    (if (call $create_env (i32.const 8) (i32.const 0) (i32.const 8) (i32.const 12))
       (then unreachable))
     (global.set $env (i32.load (i32.const 8)))
     (global.set $scope (i32.load (i32.const 12)))
@@ -525,10 +524,6 @@ impl Guest {
             .view(&self.store)
             .write(offset.into(), &bytes)
             .unwrap();
-    }
-
-    pub fn create_with_options(&mut self, ptr: i32) -> i32 {
-        self.call1("create_with_options", ptr)
     }
 
     pub fn create_realm(&mut self, ptr: i32) -> i32 {

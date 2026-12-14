@@ -3300,12 +3300,8 @@ pub unsafe extern "C" fn snapi_bridge_unofficial_create_env_with_options(
     guest_heap_ctx: *const c_void,
     webassembly_policy: u32,
     resource_limits: u32,
-    policy: *const crate::guest::abi::CodeGenerationPolicy,
     out: *mut SnapiEnv,
 ) -> i32 {
-    if !policy.is_null() {
-        return NAPI_GENERIC_FAILURE;
-    }
     unsafe {
         snapi_bridge_unofficial_create_env(
             version,
@@ -5862,13 +5858,9 @@ pub unsafe extern "C" fn snapi_bridge_unofficial_create_realm(
     allow_code_gen_strings: i32,
     allow_code_gen_wasm: i32,
     own_microtask_queue: i32,
-    policy: *const crate::guest::abi::CodeGenerationPolicy,
     realm_out: *mut u32,
     global_out: *mut u32,
 ) -> i32 {
-    if !policy.is_null() {
-        return NAPI_GENERIC_FAILURE;
-    }
     let _ = (
         name_id,
         origin_id,
@@ -9716,7 +9708,6 @@ mod tests {
                 1,
                 1,
                 0,
-                std::ptr::null(),
                 &mut realm,
                 &mut global,
             )

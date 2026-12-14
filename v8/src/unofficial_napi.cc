@@ -2796,9 +2796,8 @@ extern "C" napi_status NAPI_CDECL snapi_private_create_env(
     napi_env* env_out,
     unofficial_napi_env_owner* owner_out) {
   if (options != nullptr &&
-      !(options->version == 1 && options->size >= UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_V1_SIZE) &&
-      !(options->version == UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_VERSION &&
-        options->size >= sizeof(*options))) {
+      (options->size < sizeof(unofficial_napi_env_create_options) ||
+       options->version != UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_VERSION)) {
     // The descriptor is not large enough to transfer guest_heap ownership.
     return napi_invalid_arg;
   }
@@ -2807,10 +2806,8 @@ extern "C" napi_status NAPI_CDECL snapi_private_create_env(
   // function owns it from here on and must release it exactly once.
   unofficial_napi_guest_heap guest_heap =
       options != nullptr ? options->guest_heap : nullptr;
-  const auto* initial = options && options->version >= 2 ? options->code_generation : nullptr;
   NapiWebAssemblyPolicy policy = NapiWebAssemblyPolicy::kAllowUnmetered;
   if (env_out == nullptr || owner_out == nullptr ||
-      (initial && (initial->check || initial->strings_message || initial->wasm_message)) ||
       !NapiWebAssemblyPolicyFromRaw(webassembly_policy, &policy)) {
     if (guest_heap != nullptr) napi_host_guest_heap_release(guest_heap);
     return napi_invalid_arg;
@@ -2914,13 +2911,6 @@ extern "C" napi_status NAPI_CDECL snapi_private_create_env(
     return (status == napi_ok) ? napi_generic_failure : status;
   }
 
-  if (initial) {
-    status = unofficial_napi_set_realm_code_generation(scope->env, nullptr, initial);
-    if (status != napi_ok) {
-      unofficial_napi_release_env(reinterpret_cast<unofficial_napi_env_owner>(scope), nullptr);
-      return status;
-    }
-  }
   scope->cpu_profile = StartEnvCPUProfile(scope->env);
   *env_out = scope->env;
   *owner_out = reinterpret_cast<unofficial_napi_env_owner>(scope);

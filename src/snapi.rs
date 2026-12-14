@@ -107,7 +107,6 @@ unsafe extern "C" {
         guest_heap_ctx: *const core::ffi::c_void,
         webassembly_policy: u32,
         resource_limits: u32,
-        policy: *const crate::guest::abi::CodeGenerationPolicy,
         env_out: *mut SnapiEnv,
     ) -> i32;
     pub fn snapi_bridge_unofficial_release_env(env: SnapiEnv) -> i32;
@@ -373,7 +372,6 @@ unsafe extern "C" {
         allow_code_gen_strings: i32,
         allow_code_gen_wasm: i32,
         own_microtask_queue: i32,
-        policy: *const crate::guest::abi::CodeGenerationPolicy,
         realm_out: *mut u32,
         global_out: *mut u32,
     ) -> i32;
@@ -382,7 +380,8 @@ unsafe extern "C" {
         value_id: u32,
         realm_out: *mut u32,
     ) -> i32;
-    pub fn snapi_bridge_unofficial_contextify_set_code_generation(
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    pub fn snapi_bridge_unofficial_set_realm_code_generation(
         env: SnapiEnv,
         key_id: u32,
         policy: *const crate::guest::abi::CodeGenerationPolicy,

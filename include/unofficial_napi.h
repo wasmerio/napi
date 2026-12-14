@@ -57,20 +57,7 @@ struct uv_loop_s;
 typedef struct unofficial_napi_env_owner__* unofficial_napi_env_owner;
 typedef struct unofficial_napi_guest_heap__* unofficial_napi_guest_heap;
 
-// A document policy for the main context or a child realm. The descriptor is
-// borrowed for the call. Only the two flags are available at env creation,
-// before any values exist. Realm creation and updates also accept a check
-// function and optional error strings from the same env. A null initial
-// policy leaves the creator's permissions unchanged.
-typedef struct {
-  bool allow_strings;
-  bool allow_wasm;
-  napi_value check;
-  napi_value strings_message;
-  napi_value wasm_message;
-} unofficial_napi_code_generation_policy;
-
-enum { UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_VERSION = 2 };
+enum { UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_VERSION = 1 };
 
 enum { UNOFFICIAL_NAPI_RUNTIME_OPTIONS_VERSION = 1 };
 
@@ -110,12 +97,7 @@ typedef struct {
    * napi_host_guest_heap_release (by the allocator destructor, or on any later
    * env-creation failure). */
   unofficial_napi_guest_heap guest_heap;
-  // Version 2. Initial policy for the main context only.
-  const unofficial_napi_code_generation_policy* code_generation;
 } unofficial_napi_env_create_options;
-
-#define UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_V1_SIZE \
-  offsetof(unofficial_napi_env_create_options, code_generation)
 
 // Deprecated with the context-token hooks below.
 typedef void (*unofficial_napi_context_token_callback)(napi_env env,
@@ -408,15 +390,15 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_release_env(
 // unofficial_napi_get_realm on it each time.
 typedef struct unofficial_napi_realm__* unofficial_napi_realm;
 
-enum { UNOFFICIAL_NAPI_REALM_OPTIONS_VERSION = 2 };
+enum { UNOFFICIAL_NAPI_REALM_OPTIONS_VERSION = 1 };
 
 // With a sandbox object, global property access in the new realm reads and
 // writes the sandbox, as with vm.createContext(sandbox). Otherwise the realm
 // gets a fresh global. `name`, `origin` and `host_defined_option_id` may be
 // NULL. The descriptor is observed only for the duration of the call.
 //
-// Providers ignore unsupported version 1 options. The optional document
-// policy added in version 2 requires enforcement.
+// Each provider honors only some fields. It accepts the rest, ignores them
+// and still returns napi_ok:
 // - `sandbox_or_null`: every provider.
 // - `host_defined_option_id`: V8 and QuickJS.
 // - `allow_code_gen_strings`: V8 only. When false, eval and the Function
@@ -436,13 +418,7 @@ typedef struct {
   bool allow_code_gen_strings;
   bool allow_code_gen_wasm;
   bool own_microtask_queue;
-  // Version 2. Initial document policy, bounded by allow_code_gen_* above.
-  // Providers without enforcement reject a non-null policy.
-  const unofficial_napi_code_generation_policy* code_generation;
 } unofficial_napi_realm_options;
-
-#define UNOFFICIAL_NAPI_REALM_OPTIONS_V1_SIZE \
-  offsetof(unofficial_napi_realm_options, code_generation)
 
 static inline void unofficial_napi_realm_options_init(
     unofficial_napi_realm_options* options) {
@@ -477,6 +453,17 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_get_realm(
     napi_value value,
     unofficial_napi_realm* realm_out);
 
+// Borrowed for the duration of the call. Handles must belong to this env.
+typedef struct {
+  bool allow_strings;
+  bool allow_wasm;
+  napi_value check;
+  napi_value strings_message;
+  napi_value wasm_message;
+} unofficial_napi_code_generation_policy;
+
+// Apply the initial policy before exposing the realm or running page code.
+// If enforcement fails, the embedder must not run the document.
 // Replaces the document policy on a live realm (NULL realm: the env's main
 // context). A NULL policy restores the creator's defaults. A policy cannot
 // lift allow_code_gen_* restrictions or the host's WebAssembly limits.
@@ -1655,7 +1642,7 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_module_wrap_create_requ
 static_assert(sizeof(unofficial_napi_code_generation_policy) ==
               sizeof(unofficial_napi_wasm32_code_generation_policy));
 static_assert(sizeof(unofficial_napi_env_create_options) ==
-              sizeof(unofficial_napi_wasm32_env_create_options_v2));
+              sizeof(unofficial_napi_wasm32_env_create_options_v1));
 static_assert(sizeof(unofficial_napi_runtime_options) ==
               sizeof(unofficial_napi_wasm32_runtime_options_v1));
 static_assert(sizeof(unofficial_napi_env_hooks) ==
@@ -1669,13 +1656,13 @@ static_assert(sizeof(unofficial_napi_module_create_options) ==
 static_assert(sizeof(unofficial_napi_module_hooks) ==
               sizeof(unofficial_napi_wasm32_module_hooks_v1));
 static_assert(sizeof(unofficial_napi_realm_options) ==
-              sizeof(unofficial_napi_wasm32_realm_options_v2));
+              sizeof(unofficial_napi_wasm32_realm_options_v1));
 #else
 _Static_assert(sizeof(unofficial_napi_code_generation_policy) ==
                    sizeof(unofficial_napi_wasm32_code_generation_policy),
                "public code generation policy differs from its wasm32 wire ABI");
 _Static_assert(sizeof(unofficial_napi_env_create_options) ==
-                   sizeof(unofficial_napi_wasm32_env_create_options_v2),
+                   sizeof(unofficial_napi_wasm32_env_create_options_v1),
                "public env-create layout differs from its wasm32 wire ABI");
 _Static_assert(sizeof(unofficial_napi_runtime_options) ==
                    sizeof(unofficial_napi_wasm32_runtime_options_v1),
@@ -1696,7 +1683,7 @@ _Static_assert(sizeof(unofficial_napi_module_hooks) ==
                    sizeof(unofficial_napi_wasm32_module_hooks_v1),
                "public module-hooks layout differs from its wasm32 wire ABI");
 _Static_assert(sizeof(unofficial_napi_realm_options) ==
-                   sizeof(unofficial_napi_wasm32_realm_options_v2),
+                   sizeof(unofficial_napi_wasm32_realm_options_v1),
                "public realm-options layout differs from its wasm32 wire ABI");
 #endif
 #endif

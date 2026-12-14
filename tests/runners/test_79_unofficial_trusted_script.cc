@@ -309,41 +309,14 @@ TEST_F(Test79UnofficialTrustedScript, KeepsEmbedderHookInstalledLater) {
   EXPECT_GT(g_embedder_hook_calls, 0u);
 }
 
-TEST_F(Test79UnofficialTrustedScript, InitialMainPolicyAndLegacyCreationOptions) {
-  unofficial_napi_env_create_options options{};
-  InitializeTestEnvCreateOptions(&options);
-  unofficial_napi_code_generation_policy policy{false, false, nullptr, nullptr, nullptr};
-  options.code_generation = &policy;
-  napi_env env = nullptr;
-  unofficial_napi_env_owner owner = nullptr;
-  // JS handles cannot be supplied before an environment exists.
-  policy.check = reinterpret_cast<napi_value>(&options);
-  EXPECT_EQ(unofficial_napi_create_env(NAPI_TEST_MODULE_API_VERSION, &options, &env, &owner),
-            napi_invalid_arg);
-  policy.check = nullptr;
-  ASSERT_EQ(unofficial_napi_create_env(NAPI_TEST_MODULE_API_VERSION, &options, &env, &owner), napi_ok);
-  EXPECT_TRUE(IsTrue(env, "(() => { try { eval('1'); return false; } "
-                          "catch (e) { return e instanceof EvalError; } })()"));
-  EXPECT_TRUE(IsTrue(env, "(() => { try { new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0])); "
-                          "return false; } catch (e) { return e instanceof WebAssembly.CompileError; } })()"));
-  EXPECT_EQ(unofficial_napi_set_realm_code_generation(env, nullptr, nullptr), napi_ok);
-  EXPECT_TRUE(IsTrue(env, "eval('1') === 1"));
-  EXPECT_EQ(unofficial_napi_release_env(owner, nullptr), napi_ok);
-
-  // A v1 caller never supplies the trailing pointer, even if storage follows it.
-  options.version = 1;
-  options.size = UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_V1_SIZE;
-  ASSERT_EQ(unofficial_napi_create_env(NAPI_TEST_MODULE_API_VERSION, &options, &env, &owner), napi_ok);
-  EXPECT_TRUE(IsTrue(env, "eval('1') === 1"));
-  unofficial_napi_realm_options child;
-  unofficial_napi_realm_options_init(&child);
-  child.version = 1;
-  child.size = UNOFFICIAL_NAPI_REALM_OPTIONS_V1_SIZE;
-  child.code_generation = &policy;
-  unofficial_napi_realm realm = nullptr;
-  EXPECT_EQ(unofficial_napi_create_realm(env, &child, &realm, nullptr), napi_ok);
-  if (realm) EXPECT_TRUE(IsTrueIn(env, realm, "eval('1') === 1"));
-  EXPECT_EQ(unofficial_napi_release_env(owner, nullptr), napi_ok);
+TEST_F(Test79UnofficialTrustedScript, MainPolicyBeforeFirstScript) {
+  EnvScope s(runtime_.get());
+  const unofficial_napi_code_generation_policy policy{false, false, nullptr, nullptr, nullptr};
+  ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, nullptr, &policy), napi_ok);
+  EXPECT_TRUE(IsTrue(s.env, "(() => { try { eval('1'); return false; } "
+                            "catch (e) { return e instanceof EvalError; } })()"));
+  EXPECT_TRUE(IsTrue(s.env, "(() => { try { new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0])); "
+                            "return false; } catch (e) { return e instanceof WebAssembly.CompileError; } })()"));
 }
 
 TEST_F(Test79UnofficialTrustedScript, PolicyChangesOnTheExistingMainContext) {
@@ -370,9 +343,11 @@ TEST_F(Test79UnofficialTrustedScript, DocumentPolicyCannotLiftCreatorRestriction
   ASSERT_EQ(unofficial_napi_create_realm(s.env, &options, &realm, &global), napi_ok);
   napi_value check = nullptr;
   ASSERT_EQ(napi_run_script(s.env, Str(s.env, "() => true"), &check), napi_ok);
-  for (bool allow : {false, true}) {
-    const unofficial_napi_code_generation_policy policy{allow, allow, check, nullptr, nullptr};
-    ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, realm, &policy), napi_ok);
+  const unofficial_napi_code_generation_policy report{false, false, check, nullptr, nullptr};
+  const unofficial_napi_code_generation_policy allow{true, true, nullptr, nullptr, nullptr};
+  const unofficial_napi_code_generation_policy* updates[] = {&report, &allow, nullptr};
+  for (auto* update : updates) {
+    ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, realm, update), napi_ok);
     EXPECT_TRUE(IsTrueIn(s.env, realm,
         "(() => { try { eval('1'); return false; } catch (e) { return e instanceof EvalError; } })()"));
     EXPECT_TRUE(IsTrueIn(s.env, realm,
@@ -383,21 +358,22 @@ TEST_F(Test79UnofficialTrustedScript, DocumentPolicyCannotLiftCreatorRestriction
 
 TEST_F(Test79UnofficialTrustedScript, CodeGenerationPolicyIsScopedToTheRealm) {
   EnvScope s(runtime_.get());
-  unofficial_napi_realm_options options;
-  unofficial_napi_realm_options_init(&options);
   unofficial_napi_realm realm = nullptr;
-  napi_value context = nullptr;
   napi_value check = nullptr;
   ASSERT_EQ(napi_run_script(s.env, Str(s.env,
       "(kind, source) => kind === 'eval' && source === '6 * 7'"), &check), napi_ok);
   unofficial_napi_code_generation_policy policy{
       false, false, check, Str(s.env, "blocked eval"), Str(s.env, "blocked wasm")};
-  options.code_generation = &policy;
-  ASSERT_EQ(unofficial_napi_create_realm(s.env, &options, &realm, &context), napi_ok);
+  ASSERT_EQ(unofficial_napi_create_realm(s.env, nullptr, &realm, nullptr), napi_ok);
+  ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, realm, &policy), napi_ok);
   EXPECT_TRUE(IsTrueIn(s.env, realm, "eval('6 * 7') === 42"));
   // An invalid replacement must leave the previous policy intact.
+  policy.wasm_message = check;
+  EXPECT_EQ(unofficial_napi_set_realm_code_generation(s.env, realm, &policy), napi_string_expected);
+  policy.wasm_message = nullptr;
   policy.check = Str(s.env, "bad callback");
   EXPECT_EQ(unofficial_napi_set_realm_code_generation(s.env, realm, &policy), napi_function_expected);
+  EXPECT_TRUE(IsTrueIn(s.env, realm, "eval('6 * 7') === 42"));
   EXPECT_TRUE(IsTrueIn(s.env, realm,
       "(() => { try { Function('return 1'); return false; } "
       "catch (e) { return e instanceof EvalError; } })()"));
@@ -644,6 +620,12 @@ TEST_F(Test79UnofficialTrustedScript, IsExecutingJsSeesOtherContexts) {
 }
 
 #if defined(NAPI_TEST_ENGINE_QUICKJS)
+TEST_F(Test79UnofficialTrustedScript, DocumentPolicyUnsupported) {
+  EnvScope s(runtime_.get());
+  const unofficial_napi_code_generation_policy policy{false, false, nullptr, nullptr, nullptr};
+  EXPECT_EQ(unofficial_napi_set_realm_code_generation(s.env, nullptr, &policy), napi_generic_failure);
+}
+
 TEST_F(Test79UnofficialTrustedScript, TrustedScriptUnsupported) {
   EnvScope s(runtime_.get());
 

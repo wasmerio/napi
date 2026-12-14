@@ -324,9 +324,8 @@ extern "C"
         unofficial_napi_env_owner *owner_out)
     {
         if (options != nullptr &&
-            !(options->version == 1 && options->size >= UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_V1_SIZE) &&
-            !(options->version == UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_VERSION &&
-              options->size >= sizeof(*options)))
+            (options->size < sizeof(unofficial_napi_env_create_options) ||
+             options->version != UNOFFICIAL_NAPI_ENV_CREATE_OPTIONS_VERSION))
         {
             // A truncated descriptor cannot transfer ownership of a field it
             // does not contain.
@@ -335,12 +334,6 @@ extern "C"
 
         unofficial_napi_guest_heap guest_heap =
             options != nullptr ? options->guest_heap : nullptr;
-        if (options && options->version >= 2 && options->code_generation)
-        {
-            if (guest_heap != nullptr)
-                napi_host_guest_heap_release(guest_heap);
-            return napi_generic_failure;
-        }
         if (env_out == nullptr || owner_out == nullptr)
         {
             if (guest_heap != nullptr)
@@ -1288,13 +1281,10 @@ extern "C"
         unofficial_napi_realm_options_init(&options);
         if (options_or_null != nullptr)
         {
-            const bool v1 = options_or_null->version == 1;
-            if (!v1 && options_or_null->version != UNOFFICIAL_NAPI_REALM_OPTIONS_VERSION)
+            if (options_or_null->size < sizeof(options) ||
+                options_or_null->version != UNOFFICIAL_NAPI_REALM_OPTIONS_VERSION)
                 return napi_invalid_arg;
-            const auto bytes = v1 ? UNOFFICIAL_NAPI_REALM_OPTIONS_V1_SIZE : sizeof(options);
-            if (options_or_null->size < bytes) return napi_invalid_arg;
-            std::memcpy(&options, options_or_null, bytes);
-            if (options.code_generation) return napi_generic_failure;
+            options = *options_or_null;
         }
         // Like NAPI_QUICKJS_RETURN_IF_TERMINATING: this can run JS (a getter,
         // a proxy trap).

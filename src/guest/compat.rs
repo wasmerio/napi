@@ -194,7 +194,6 @@ pub(crate) fn make_context(
             i32::from(allow_code_gen_strings != 0),
             i32::from(allow_code_gen_wasm != 0),
             i32::from(own_microtask_queue != 0),
-            std::ptr::null(),
             &mut realm,
             &mut global,
         )
@@ -364,7 +363,6 @@ mod tests {
                     1,
                     1,
                     0,
-                    std::ptr::null(),
                     &mut realm,
                     &mut realm_global,
                 )
