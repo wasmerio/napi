@@ -120,6 +120,7 @@ struct BoundTarget {
     unofficial_napi_foreground_task_callback callback;
     void* data;
     unofficial_napi_foreground_task_cleanup cleanup;
+    uint64_t delay_millis;
   };
   std::mutex mutex;
   std::vector<Entry> entries;
@@ -129,10 +130,10 @@ napi_status EnqueueOnTarget(void* target,
                             unofficial_napi_foreground_task_callback callback,
                             void* data,
                             unofficial_napi_foreground_task_cleanup cleanup,
-                            uint64_t /*delay_millis*/) {
+                            uint64_t delay_millis) {
   auto* bound = static_cast<BoundTarget*>(target);
   std::lock_guard<std::mutex> lock(bound->mutex);
-  bound->entries.push_back({callback, data, cleanup});
+  bound->entries.push_back({callback, data, cleanup, delay_millis});
   return napi_ok;
 }
 
@@ -180,26 +181,34 @@ void ImmediateTaskWakes(EdgeV8Platform* platform,
   if (ran->load() != 1) Fail("immediate task: ran %d times, expected 1", ran->load());
 }
 
-// A delayed task doesn't call the waker. It runs at a pump after its delay.
-void DelayedTaskDoesNotWake(EdgeV8Platform* platform,
+// Simulate an embedder that sleeps until the waker fires. No pumping or
+// periodic polling between posting the task and its deadline.
+std::atomic<size_t> delayed_wakes{0};
+void NotifyDelayed() {
+  std::lock_guard<std::mutex> lock(g_wakes.mutex);
+  ++delayed_wakes;
+  g_wakes.cv.notify_all();
+}
+
+void DelayedTaskWakesWhenDue(EdgeV8Platform* platform,
                             v8::Isolate* isolate,
                             const std::shared_ptr<v8::TaskRunner>& runner) {
-  EdgeV8Platform::SetForegroundTaskWaker(RecordingWaker);
+  EdgeV8Platform::SetForegroundTaskWaker(NotifyDelayed);
   const RunCount ran = NewRunCount();
-  const size_t calls = PostFromAnotherThread([&] {
+  const auto earliest = std::chrono::steady_clock::now() + std::chrono::milliseconds(49);
+  PostFromAnotherThread([&] {
     runner->PostDelayedTask(std::make_unique<FlagTask>(ran), 0.05);
   });
-  if (calls != 0) {
-    Fail("delayed task: the posting thread called the waker %zu times, expected 0", calls);
+  {
+    std::unique_lock<std::mutex> lock(g_wakes.mutex);
+    if (!g_wakes.cv.wait_for(lock, kWaitTimeout, [] { return delayed_wakes.load() != 0; })) {
+      Fail("delayed task: no wake without polling");
+    }
   }
-
-  const auto deadline = std::chrono::steady_clock::now() + kWaitTimeout;
-  while (ran->load(std::memory_order_acquire) == 0 &&
-         std::chrono::steady_clock::now() < deadline) {
-    PumpUntil(platform, isolate, *ran);
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
-  if (ran->load() != 1) Fail("delayed task: ran %d times after its delay, expected 1", ran->load());
+  if (std::chrono::steady_clock::now() < earliest) Fail("delayed task: woke at post time");
+  if (ran->load() != 0) Fail("delayed task: ran off the foreground thread");
+  PumpUntil(platform, isolate, *ran);
+  if (ran->load() != 1) Fail("delayed task: not ready when woken");
 }
 
 // A cleared waker isn't called. The task still runs at the next pump.
@@ -235,6 +244,7 @@ void BoundTargetDoesNotWake(EdgeV8Platform* platform,
   const RunCount ran = NewRunCount();
   const size_t calls = PostFromAnotherThread([&] {
     runner->PostTask(std::make_unique<FlagTask>(ran));
+    runner->PostDelayedTask(std::make_unique<FlagTask>(ran), 0.025);
   });
   platform->ClearForegroundTaskTarget(isolate, env);
   if (calls != 0) Fail("bound target: called the waker %zu times, expected 0", calls);
@@ -244,12 +254,15 @@ void BoundTargetDoesNotWake(EdgeV8Platform* platform,
     std::lock_guard<std::mutex> lock(bound.mutex);
     entries.swap(bound.entries);
   }
-  if (entries.size() != 1) Fail("bound target: got %zu tasks, expected 1", entries.size());
+  if (entries.size() != 2 || entries[0].delay_millis != 0 || entries[1].delay_millis != 25) {
+    Fail("bound target: immediate and delayed tasks must go to the host with their delays");
+  }
+  if (ran->load() != 0) Fail("bound target: ran before the host drained its queue");
   for (const BoundTarget::Entry& entry : entries) {
     entry.callback(env, entry.data);
     if (entry.cleanup != nullptr) entry.cleanup(env, entry.data);
   }
-  if (ran->load() != 1) Fail("bound target: the task ran %d times, expected 1", ran->load());
+  if (ran->load() != 2) Fail("bound target: callbacks ran %d times, expected 2", ran->load());
 }
 
 }  // namespace
@@ -277,7 +290,7 @@ int main() {
     PumpAll(platform.get(), isolate);
 
     ImmediateTaskWakes(platform.get(), isolate, runner);
-    DelayedTaskDoesNotWake(platform.get(), isolate, runner);
+    DelayedTaskWakesWhenDue(platform.get(), isolate, runner);
     ClearedWakerIsNotCalled(platform.get(), isolate, runner);
     BoundTargetDoesNotWake(platform.get(), isolate, runner);
     EdgeV8Platform::SetForegroundTaskWaker(nullptr);

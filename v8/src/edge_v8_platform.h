@@ -229,7 +229,7 @@ class EdgeV8Platform final : public v8::Platform {
   // for a different count afterwards. An instance lane is one thread.
   static bool SetWorkerThreadCount(int count);
 
-  // Sets a function to call when an immediate foreground task is queued
+  // Sets a function to call when a foreground task becomes runnable
   // where only an event-loop checkpoint runs it. For an isolate with no
   // foreground task target bound (see BindForegroundTaskTarget), a task waits
   // in the default platform's queue until PumpPendingForegroundTasks runs it.
@@ -238,13 +238,13 @@ class EdgeV8Platform final : public v8::Platform {
   // a WebAssembly.compile. An embedder whose thread sleeps until its next
   // event can wake that thread from this function.
   //
-  // The function is process-wide: it is called for every isolate's tasks, on
-  // the thread that posted the task, after the task is queued. That thread
+  // The function is process-wide. For immediate tasks it runs on the
+  // posting thread after the task is queued. That thread
   // can be the isolate's own, in the middle of running JS or a garbage
   // collection, and V8 may hold its own locks then. So the function must be
   // quick, must not call into V8, and must not take a lock that the
-  // isolate's thread may hold. A delayed task doesn't call it, and runs at
-  // the first checkpoint after its delay. nullptr clears it. A thread that
+  // isolate's thread may hold. Standalone delayed tasks signal from a worker
+  // when due. nullptr clears the waker. A thread that
   // read the previous function just before a change may still call it once
   // afterwards. It takes no data pointer, so that one atomic store publishes
   // it. WakeForQueuedForegroundTasks calls it too.

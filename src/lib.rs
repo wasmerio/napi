@@ -210,8 +210,10 @@ extern "C" fn wake_for_foreground_task() {
 /// its own locks then. So the waker must be quick, must not call into V8 or
 /// run guest code, and must not take a lock that the host holds around guest
 /// calls. It is called for every isolate's tasks, so a host running several
-/// guests wakes them all, and a guest with nothing to run waits again. Delayed
-/// tasks don't call it: each runs at the first checkpoint after its delay.
+/// guests wakes them all, and a guest with nothing to run waits again.
+/// In a standalone isolate a delayed fallback task can signal from the worker
+/// pool when due. Managed isolates keep their own scheduling policy.
+/// Only a foreground checkpoint may run the actual task.
 /// While a guest's env terminates, its checkpoint refuses and runs no task, and
 /// calls no waker, so the guest does not spin;
 /// `unofficial_napi_cancel_terminate_execution` calls the waker again, on the
