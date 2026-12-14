@@ -1423,6 +1423,8 @@ TEST_F(Test69UnofficialRealmEntry, TypedArraysComeFromTheRealmsIntrinsics) {
 
 #if defined(NAPI_TEST_ENGINE_V8)
 TEST_F(Test69UnofficialRealmEntry, PropertyCallbacksAreNotConstructors) {
+  static_assert((unofficial_napi_non_constructible &
+                 (napi_static | napi_writable | napi_enumerable | napi_configurable)) == 0);
   EnvScope s(runtime_.get());
   napi_value global = Global(s.env), ctor = nullptr, plain = nullptr, symbol = nullptr;
   ASSERT_EQ(napi_create_symbol(s.env, Str(s.env, "token"), &symbol), napi_ok);

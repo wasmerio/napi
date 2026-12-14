@@ -8346,8 +8346,8 @@ unsafe fn define_properties_impl(
             }
             let state = unsafe { env_mut(env) }?;
             let function = state.agent.get(id).ok_or(NAPI_INVALID_ARG)?;
-            // Match unofficial_napi_non_constructible in js_native_api_types.h.
-            const NON_CONSTRUCTIBLE: i32 = 1 << 11;
+            // Match unofficial_napi_non_constructible in unofficial_napi.h.
+            const NON_CONSTRUCTIBLE: i32 = 1 << 9;
             if attrs & NON_CONSTRUCTIBLE == 0 {
                 return Ok(function.clone());
             }
