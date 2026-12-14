@@ -27,7 +27,6 @@ extension_imports! {
             | "unofficial_napi_set_env_cleanup_callback"
             | "unofficial_napi_release_env"
             | "unofficial_napi_collect_garbage"
-            | "unofficial_napi_clear_script_caches"
             | "unofficial_napi_dispose_realm"
             | "unofficial_napi_memory_pressure"
             | "unofficial_napi_event_loop_checkpoint"

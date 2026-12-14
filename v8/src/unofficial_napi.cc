@@ -3003,14 +3003,6 @@ napi_status NAPI_CDECL unofficial_napi_memory_pressure(napi_env env, int32_t lev
   return napi_ok;
 }
 
-napi_status NAPI_CDECL unofficial_napi_clear_script_caches(napi_env env) {
-  if (env == nullptr || env->isolate == nullptr) return napi_invalid_arg;
-  // The compilation cache (scripts, eval) and the RegExp cache, with no
-  // collection (unlike LowMemoryNotification, collect_garbage).
-  env->isolate->ClearCachesForTesting();
-  return napi_ok;
-}
-
 napi_status NAPI_CDECL unofficial_napi_set_prepare_stack_trace_callback(
     napi_env env,
     napi_value callback) {

@@ -1801,11 +1801,6 @@ fn guest_unofficial_napi_contextify_compile_function(
     )
 }
 
-// The host's JS engine exposes no compilation cache to a guest.
-fn guest_unofficial_napi_clear_script_caches(_env: FunctionEnvMut<NapiEnv>, _napi_env: u32) -> i32 {
-    9
-}
-
 fn guest_unofficial_napi_dispose_realm(
     env: FunctionEnvMut<NapiEnv>,
     napi_env: u32,
@@ -6057,7 +6052,6 @@ pub fn register_napi_imports(
         "unofficial_napi_release_env" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_release_env),
         "unofficial_napi_collect_garbage" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_collect_garbage),
         "unofficial_napi_memory_pressure" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_memory_pressure),
-        "unofficial_napi_clear_script_caches" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_clear_script_caches),
         "unofficial_napi_dispose_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_dispose_realm),
         "unofficial_napi_event_loop_checkpoint" => event_loop_checkpoint_import(store, fe),
         "unofficial_napi_create_uninitialized_arraybuffer" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_create_uninitialized_arraybuffer),

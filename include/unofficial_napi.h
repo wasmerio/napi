@@ -334,13 +334,6 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_release_env(
     unofficial_napi_env_owner owner,
     struct uv_loop_s* loop_or_null);
 
-// Discard compiled scripts, eval and RegExp code before an isolate is
-// reused by an unrelated principal. Call between scripts on the env's
-// thread. This does not collect garbage, revoke live functions or clear
-// RegExp result caches. V8 uses Isolate::ClearCachesForTesting.
-NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_clear_script_caches(
-    napi_env env);
-
 // Realms. An engine instance holds realms, each with its own global and
 // intrinsics: the env's own realm (the engine instance's main realm) and the
 // realms unofficial_napi_create_realm makes, such as vm contexts. A realm is
@@ -886,7 +879,9 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_structured_clone(
 // promises made in it no longer reach the promise reject callback (they would
 // be reported to whatever runs then; a handler added later is still
 // reported, so it cancels an earlier report). It does not stop work V8
-// scheduled for the realm from running later. The realm must belong to this env.
+// scheduled for the realm from running later. It does not evict the
+// isolate's compilation cache or trigger a full collection. The realm
+// must belong to this env.
 NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_dispose_realm(
     napi_env env, unofficial_napi_realm realm);
 

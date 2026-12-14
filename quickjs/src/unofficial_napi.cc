@@ -1271,11 +1271,6 @@ extern "C"
         return napi_ok;
     }
 
-    napi_status NAPI_CDECL unofficial_napi_clear_script_caches(napi_env env)
-    {
-        return napi_util__::check_env(env) ? napi_ok : napi_invalid_arg;
-    }
-
     napi_status NAPI_CDECL unofficial_napi_dispose_realm(napi_env env, unofficial_napi_realm)
     {
         return env == nullptr ? napi_invalid_arg : napi_generic_failure;

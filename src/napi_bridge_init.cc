@@ -4141,13 +4141,6 @@ extern "C" int snapi_bridge_unofficial_memory_pressure(
   return unofficial_napi_memory_pressure(bridge_state->env, level);
 }
 
-extern "C" int snapi_bridge_unofficial_clear_script_caches(SnapiEnvState* env_state) {
-  BridgeEnvScope env_scope(env_state);
-  auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
-  return unofficial_napi_clear_script_caches(bridge_state->env);
-}
-
 extern "C" int snapi_bridge_unofficial_event_loop_checkpoint(
     SnapiEnvState* env_state,
     int mode,

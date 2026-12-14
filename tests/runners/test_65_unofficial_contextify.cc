@@ -159,7 +159,7 @@ napi_value ProbeRealm(napi_env env, napi_callback_info info) {
 }  // namespace
 
 #if defined(NAPI_TEST_ENGINE_V8)
-TEST_F(Test65UnofficialContextify, ClearScriptCachesForIsolateReuse) {
+TEST_F(Test65UnofficialContextify, DisposalPreservesSiblingCacheUntilFullCollection) {
   EnvScope s(runtime_.get());
   auto first = CreateScriptIdRealm(s.env);
   auto second = CreateScriptIdRealm(s.env);
@@ -168,12 +168,20 @@ TEST_F(Test65UnofficialContextify, ClearScriptCachesForIsolateReuse) {
   auto host = Sym(s.env, "page");
   const auto source = unofficial_napi_js_source_from_text(
       Str(s.env, "globalThis.keep = () => 42; scriptId()"));
-  const auto script = RunScriptId(s.env, first, source, "page.js", host);
-  // Hold a live function so ordinary GC cannot account for the new id.
-  ASSERT_EQ(RunScriptId(s.env, first, source, "page.js", host), script);
-  ASSERT_EQ(unofficial_napi_clear_script_caches(nullptr), napi_invalid_arg);
-  ASSERT_EQ(unofficial_napi_clear_script_caches(s.env), napi_ok);
-  EXPECT_NE(RunScriptId(s.env, second, source, "page.js", host), script);
+  // Keep the sibling's script live. Closing a frame should not discard
+  // unrelated code, even when its isolate is shared.
+  const auto script = RunScriptId(s.env, second, source, "page.js", host);
+  ASSERT_EQ(RunScriptId(s.env, second, source, "page.js", host), script);
+  ASSERT_EQ(unofficial_napi_dispose_realm(s.env, first), napi_ok);
+  EXPECT_EQ(RunScriptId(s.env, second, source, "page.js", host), script);
+
+  // At a session boundary the embedder can explicitly request collection.
+  // Pin this V8 behavior with script IDs rather than a timing threshold.
+  ASSERT_EQ(unofficial_napi_dispose_realm(s.env, second), napi_ok);
+  ASSERT_EQ(unofficial_napi_collect_garbage(s.env), napi_ok);
+  auto next = CreateScriptIdRealm(s.env);
+  ASSERT_NE(next, nullptr);
+  EXPECT_NE(RunScriptId(s.env, next, source, "page.js", host), script);
 }
 #endif
 
