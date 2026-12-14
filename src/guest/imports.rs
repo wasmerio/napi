@@ -6,14 +6,21 @@
 //! `register_env_imports`; `tests::lists_match_what_is_registered` holds the
 //! lists to them.
 
-/// The functions of the Wasmer extension namespace
-/// ([`NAPI_EXTENSION_WASMER_MODULE_NAME`]) that `register_napi_imports`
-/// provides.
-///
-/// [`NAPI_EXTENSION_WASMER_MODULE_NAME`]: crate::NAPI_EXTENSION_WASMER_MODULE_NAME
-pub(crate) fn is_known_extension_import(name: &str) -> bool {
-    matches!(
-        name,
+// Declare the linker predicate and the inventory used by the registration
+// test together. Adding a guest import only needs one entry in this list.
+macro_rules! extension_imports {
+    ($($import:literal)|+) => {
+        /// Whether the Wasmer extension namespace provides this function.
+        pub(crate) fn is_known_extension_import(name: &str) -> bool {
+            matches!(name, $($import)|+)
+        }
+
+        #[cfg(test)]
+        const EXTENSION_IMPORTS: &[&str] = &[$($import),+];
+    };
+}
+
+extension_imports! {
         "unofficial_napi_configure_runtime"
             | "unofficial_napi_create_env"
             | "unofficial_napi_attach_env"
@@ -96,7 +103,6 @@ pub(crate) fn is_known_extension_import(name: &str) -> bool {
             | "unofficial_napi_module_wrap_create_cached_data"
             | "unofficial_napi_module_wrap_set_hooks"
             | "unofficial_napi_module_wrap_create_required_module_facade"
-    )
 }
 
 /// The `env` functions that `register_env_imports` provides.
@@ -113,10 +119,6 @@ const ENV_IMPORTS: [&str; 7] = [
     "uv_get_total_memory",
     "_Z20OSSL_set_max_threadsP15ossl_lib_ctx_sty",
 ];
-
-/// How many names [`is_known_extension_import`] accepts.
-#[cfg(test)]
-const EXTENSION_IMPORTS: usize = 82;
 
 #[cfg(all(test, not(all(target_arch = "wasm32", feature = "js"))))]
 mod tests {
@@ -154,6 +156,6 @@ mod tests {
         }
         // Nothing is declared that is not registered.
         assert_eq!(env, ENV_IMPORTS.len());
-        assert_eq!(extension, EXTENSION_IMPORTS);
+        assert_eq!(extension, EXTENSION_IMPORTS.len());
     }
 }
