@@ -120,6 +120,7 @@ struct BoundTarget {
     unofficial_napi_foreground_task_callback callback;
     void* data;
     unofficial_napi_foreground_task_cleanup cleanup;
+    uint64_t delay_millis;
   };
   std::mutex mutex;
   std::vector<Entry> entries;
@@ -129,10 +130,10 @@ napi_status EnqueueOnTarget(void* target,
                             unofficial_napi_foreground_task_callback callback,
                             void* data,
                             unofficial_napi_foreground_task_cleanup cleanup,
-                            uint64_t /*delay_millis*/) {
+                            uint64_t delay_millis) {
   auto* bound = static_cast<BoundTarget*>(target);
   std::lock_guard<std::mutex> lock(bound->mutex);
-  bound->entries.push_back({callback, data, cleanup});
+  bound->entries.push_back({callback, data, cleanup, delay_millis});
   return napi_ok;
 }
 
@@ -243,6 +244,7 @@ void BoundTargetDoesNotWake(EdgeV8Platform* platform,
   const RunCount ran = NewRunCount();
   const size_t calls = PostFromAnotherThread([&] {
     runner->PostTask(std::make_unique<FlagTask>(ran));
+    runner->PostDelayedTask(std::make_unique<FlagTask>(ran), 0.025);
   });
   platform->ClearForegroundTaskTarget(isolate, env);
   if (calls != 0) Fail("bound target: called the waker %zu times, expected 0", calls);
@@ -252,12 +254,15 @@ void BoundTargetDoesNotWake(EdgeV8Platform* platform,
     std::lock_guard<std::mutex> lock(bound.mutex);
     entries.swap(bound.entries);
   }
-  if (entries.size() != 1) Fail("bound target: got %zu tasks, expected 1", entries.size());
+  if (entries.size() != 2 || entries[0].delay_millis != 0 || entries[1].delay_millis != 25) {
+    Fail("bound target: immediate and delayed tasks must go to the host with their delays");
+  }
+  if (ran->load() != 0) Fail("bound target: ran before the host drained its queue");
   for (const BoundTarget::Entry& entry : entries) {
     entry.callback(env, entry.data);
     if (entry.cleanup != nullptr) entry.cleanup(env, entry.data);
   }
-  if (ran->load() != 1) Fail("bound target: the task ran %d times, expected 1", ran->load());
+  if (ran->load() != 2) Fail("bound target: callbacks ran %d times, expected 2", ran->load());
 }
 
 }  // namespace

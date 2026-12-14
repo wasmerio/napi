@@ -1342,35 +1342,31 @@ struct EdgeV8Platform::IsolateState {
   bool shutdown_started = false;
   bool finished = false;
   std::vector<FinishedCallback> finished_callbacks;
+
+  void WakeIfPending() {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      if (finished || shutdown_started || !pending_foreground_tasks) return;
+    }
+    WakeForForegroundTask();
+  }
 };
 
 namespace {
 
-struct PendingWake {};
-
-// V8 only runs fallback foreground tasks when the embedder pumps the
-// isolate. A delayed post is not a wake at its deadline. Use the platform's
-// existing delayed worker queue to signal readiness, never to run JS.
+// The fallback queue owns and runs the task. The standalone pool only
+// signals readiness, so a timer cannot keep an isolate or JS task alive.
 class DelayedForegroundWake final : public v8::Task {
  public:
-  DelayedForegroundWake(const std::shared_ptr<EdgeV8Platform::IsolateState>& state,
-                        const std::shared_ptr<PendingWake>& pending)
-      : state_(state), pending_(pending) {}
+  explicit DelayedForegroundWake(const std::shared_ptr<EdgeV8Platform::IsolateState>& state)
+      : state_(state) {}
 
   void Run() override {
-    auto state = state_.lock();
-    if (!state) return;
-    {
-      std::lock_guard<std::mutex> lock(state->mutex);
-      if (state->shutdown_started || pending_.expired()) return;
-    }
-    WakeForForegroundTask();
+    if (auto state = state_.lock()) state->WakeIfPending();
   }
 
  private:
   std::weak_ptr<EdgeV8Platform::IsolateState> state_;
-  // The foreground wrapper owns this marker until the task runs or is dropped.
-  std::weak_ptr<PendingWake> pending_;
 };
 
 class CountedForegroundTask final : public v8::Task {
@@ -1382,10 +1378,7 @@ class CountedForegroundTask final : public v8::Task {
 
   ~CountedForegroundTask() override { Finish(); }
 
-  void SetPendingWake(std::shared_ptr<PendingWake> pending) { pending_ = std::move(pending); }
-
   void Run() override {
-    pending_.reset();
     if (task_) {
       task_->Run();
       task_.reset();
@@ -1407,7 +1400,6 @@ class CountedForegroundTask final : public v8::Task {
   std::shared_ptr<EdgeV8Platform::IsolateState> isolate_state_;
   std::unique_ptr<v8::Task> task_;
   std::atomic<bool> finished_ {false};
-  std::shared_ptr<PendingWake> pending_;
 };
 
 void RunForegroundTaskRecord(napi_env /*env*/, void* data) {
@@ -1520,25 +1512,10 @@ class EdgeV8Platform::ForegroundTaskRunner final : public v8::TaskRunner {
     if (runner) {
       used_fallback_runner_.store(true, std::memory_order_release);
       std::unique_ptr<v8::Task> counted_task = std::move(task);
-      std::unique_ptr<DelayedForegroundWake> wake;
-      v8::Platform* workers = nullptr;
       if (isolate_state != nullptr && isolate_state->platform != nullptr) {
         isolate_state->platform->AddPendingForegroundTask(isolate_state);
-        auto counted =
+        counted_task =
             std::make_unique<CountedForegroundTask>(isolate_state, std::move(counted_task));
-        // The fallback platform itself is single threaded. Only an isolate
-        // using the standalone pool can post a timer there. Never send a
-        // managed lane's work to a pool outside that lane.
-        if (delay_ms != 0 && isolate_state->standalone_workers &&
-            g_foreground_task_waker.load(std::memory_order_acquire)) {
-          workers = isolate_state->platform->StandaloneWorkers();
-          if (workers != nullptr) {
-            auto pending = std::make_shared<PendingWake>();
-            wake = std::make_unique<DelayedForegroundWake>(isolate_state, pending);
-            counted->SetPendingWake(std::move(pending));
-          }
-        }
-        counted_task = std::move(counted);
       }
       if (delay_ms == 0) {
         runner->PostTask(std::move(counted_task), location);
@@ -1546,11 +1523,16 @@ class EdgeV8Platform::ForegroundTaskRunner final : public v8::TaskRunner {
       } else {
         const double delay = delay_ms / 1000.0;
         runner->PostDelayedTask(std::move(counted_task), delay, location);
-        // Arm after enqueue so the foreground task is due before the wake.
-        // Wakes are sticky at the host and coalesce until the next wait.
-        if (wake) {
-          workers->PostDelayedTaskOnWorkerThread(
-              v8::TaskPriority::kUserVisible, std::move(wake), delay, location);
+        // Arm after enqueue so the work is due by the time we signal.
+        // Bound targets (e.g. libuv) already took the delay above. Managed
+        // lanes own their scheduling and must never start a standalone pool.
+        if (isolate_state && isolate_state->standalone_workers &&
+            g_foreground_task_waker.load(std::memory_order_acquire)) {
+          if (auto* workers = isolate_state->platform->StandaloneWorkers()) {
+            workers->PostDelayedTaskOnWorkerThread(
+                v8::TaskPriority::kUserVisible,
+                std::make_unique<DelayedForegroundWake>(isolate_state), delay, location);
+          }
         }
       }
     }
@@ -1898,13 +1880,7 @@ void EdgeV8Platform::WakeForQueuedForegroundTasks(v8::Isolate* isolate) {
   // Only the default queue waits for a checkpoint. Tasks posted there before
   // a target was bound stay there, so a bound target is no reason to skip.
   if (!state || !state->runner || !state->runner->used_fallback_runner()) return;
-  {
-    std::lock_guard<std::mutex> lock(state->mutex);
-    if (state->finished || state->shutdown_started || state->pending_foreground_tasks == 0) {
-      return;
-    }
-  }
-  WakeForForegroundTask();
+  state->WakeIfPending();
 }
 
 // Per calling thread: an instance lane is one thread. V8 also caches this
