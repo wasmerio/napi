@@ -940,6 +940,12 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_get_own_non_index_prope
     uint32_t filter_bits,
     napi_value* result_out);
 
+// Wasmer extension for methods and accessors in napi_define_properties
+// and napi_define_class (V8 and host JS). Omit it for constructor callbacks.
+// Keep the bit below napi_static so combinations remain representable by
+// the unmodified Node-API enum in C++.
+#define unofficial_napi_non_constructible ((napi_property_attributes)(1u << 9))
+
 // Defines each element of the array `names` (strings or symbols, in order) on
 // `object` as a lazy data property with `attributes` (napi_writable,
 // napi_enumerable, napi_configurable; nothing else): it takes its place in
