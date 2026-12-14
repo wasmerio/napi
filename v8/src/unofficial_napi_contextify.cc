@@ -44,9 +44,12 @@ namespace {
 constexpr int kHostDefinedOptionsId = 8;
 constexpr int kHostDefinedOptionsLength = 9;
 
-// Context embedder-data slot that points at a realm's record. Kept clear of
-// the low slots V8 and debuggers use.
-constexpr int kRealmContextSlot = 33;
+// Keep clear of V8 and debugger slots. The optional JS policy fields
+// precede the typed realm pointer. Setting policy on the main context must
+// never grow its data through the pointer slot (it has no realm record).
+constexpr int kCodeGenerationCheckSlot = 33;
+constexpr int kCodeGenerationWasmSlot = 34;
+constexpr int kRealmContextSlot = 35;
 
 struct SavedOwnProperty {
   v8::Global<v8::Name> key;
@@ -1842,12 +1845,6 @@ bool NapiV8IsContextifyContext(napi_env env, v8::Local<v8::Context> context) {
 
 namespace {
 
-// unofficial_napi_set_realm_code_generation's check function and whether
-// WebAssembly compiles, kept in the restricted context's embedder data (which
-// no other provider code uses), so that they live and go with the context.
-constexpr int kCodeGenerationCheckSlot = 48;
-constexpr int kCodeGenerationWasmSlot = 49;
-
 v8::Local<v8::Value> CodeGenerationSlot(v8::Local<v8::Context> context, int slot) {
   // GetEmbedderData does not check the index: read only slots that exist.
   if (context.IsEmpty() || context->GetNumberOfEmbedderDataFields() <= static_cast<uint32_t>(slot))
@@ -1855,10 +1852,8 @@ v8::Local<v8::Value> CodeGenerationSlot(v8::Local<v8::Context> context, int slot
   return context->GetEmbedderData(slot);
 }
 
-}  // namespace
-
-bool NapiV8CheckCodeGeneration(v8::Local<v8::Context> context, const char* kind,
-                               v8::Local<v8::String> source) {
+bool CheckCodeGeneration(v8::Local<v8::Context> context, const char* kind,
+                         v8::Local<v8::String> source) {
   v8::Local<v8::Value> check = CodeGenerationSlot(context, kCodeGenerationCheckSlot);
   if (check.IsEmpty() || !check->IsFunction()) return false;
   v8::Isolate* isolate = v8::Isolate::GetCurrent();
@@ -1875,6 +1870,15 @@ bool NapiV8CheckCodeGeneration(v8::Local<v8::Context> context, const char* kind,
   return result->IsTrue();
 }
 
+}  // namespace
+
+bool NapiV8CheckStringCodeGeneration(v8::Local<v8::Context> context, bool trusted,
+                                     v8::Local<v8::String> source) {
+  auto* realm = RealmForContext(context);
+  if (realm && !realm->allow_code_gen_strings) return false;
+  return CheckCodeGeneration(context, trusted ? "trusted-eval" : "eval", source);
+}
+
 bool NapiV8AllowWasmCodeGeneration(v8::Local<v8::Context> context,
                                    v8::Local<v8::String> source) {
   napi_agent__* agent = napi_agent__::From(v8::Isolate::GetCurrent());
@@ -1887,7 +1891,7 @@ bool NapiV8AllowWasmCodeGeneration(v8::Local<v8::Context> context,
   if (realm != nullptr && !realm->allow_code_gen_wasm) return false;
   auto allowed = CodeGenerationSlot(context, kCodeGenerationWasmSlot);
   if (!allowed.IsEmpty() && allowed->IsFalse() &&
-      !NapiV8CheckCodeGeneration(context, "wasm", source)) return false;
+      !CheckCodeGeneration(context, "wasm", source)) return false;
   return EdgeV8AdmitWasmCodegen();
 }
 
@@ -2010,8 +2014,7 @@ napi_status NAPI_CDECL unofficial_napi_create_realm(
   }
 
   context->SetSecurityToken(current->GetSecurityToken());
-  // NapiV8AllowWasmCodeGeneration reads allow_code_gen_wasm from the realm
-  // record. name and origin are ignored.
+  realm->allow_code_gen_strings = options.allow_code_gen_strings;
   realm->allow_code_gen_wasm = options.allow_code_gen_wasm;
   context->AllowCodeGenerationFromStrings(options.allow_code_gen_strings);
   // The realm slot can be beyond the context's initial embedder data.
@@ -2045,26 +2048,6 @@ napi_status NAPI_CDECL unofficial_napi_create_realm(
   if (global_out != nullptr) *global_out = global_napi;
   *realm_out = handle;
   AssignRealmToken(env, handle);
-  return napi_ok;
-}
-
-napi_status NAPI_CDECL unofficial_napi_get_realm(napi_env env,
-                                                 napi_value value,
-                                                 unofficial_napi_realm* realm_out) {
-  if (env == nullptr || value == nullptr || realm_out == nullptr) return napi_invalid_arg;
-  *realm_out = nullptr;
-  v8::Local<v8::Value> raw = napi_v8_unwrap_value(value);
-  if (raw.IsEmpty() || !raw->IsObject()) return napi_object_expected;
-  // A sandbox becomes its realm's global, so both resolve through the
-  // creation context.
-  v8::HandleScope handle_scope(env->isolate);
-  v8::Local<v8::Object> object = raw.As<v8::Object>();
-  v8::Local<v8::Context> context;
-  if (!object->GetCreationContext().ToLocal(&context) || context->Global() != object) {
-    return napi_ok;
-  }
-  unofficial_napi_realm realm = RealmForContext(context);
-  if (realm != nullptr && realm->env == env) *realm_out = realm;
   return napi_ok;
 }
 
@@ -2106,21 +2089,32 @@ napi_status NAPI_CDECL unofficial_napi_set_realm_code_generation(
   NapiV8EnsureCodeGenerationHook(env);
   if (!strings_text.IsEmpty()) context->SetErrorMessageForCodeGenerationFromStrings(strings_text);
   if (!wasm_text.IsEmpty()) context->SetErrorMessageForWasmCodeGeneration(wasm_text);
-  // An unrestricted context that never was one keeps its embedder data as is.
-  if (!allow_strings || !allow_wasm || !CodeGenerationSlot(context, kCodeGenerationWasmSlot).IsEmpty()) {
-    // The env's own context has no kRealmContextSlot: these writes give it
-    // one, which V8 fills with undefined, and RealmForContext would take that
-    // for a realm's record (a rejection with no handler there then crashed
-    // PromiseRejectCallback). Say first that it has no realm.
-    if (realm == nullptr &&
-        context->GetNumberOfEmbedderDataFields() <= static_cast<uint32_t>(kRealmContextSlot)) {
-      context->SetAlignedPointerInEmbedderData(kRealmContextSlot, nullptr, v8::kEmbedderDataTypeTagDefault);
-    }
-    context->SetEmbedderData(kCodeGenerationCheckSlot, check_function);
-    context->SetEmbedderData(kCodeGenerationWasmSlot, v8::Boolean::New(isolate, allow_wasm));
-  }
-  context->AllowCodeGenerationFromStrings(allow_strings);
+  // Both fields live with the context. Resetting a document drops its check.
+  if (allow_strings && allow_wasm) check_function = v8::Undefined(isolate);
+  context->SetEmbedderData(kCodeGenerationCheckSlot, check_function);
+  context->SetEmbedderData(kCodeGenerationWasmSlot, v8::Boolean::New(isolate, allow_wasm));
+  context->AllowCodeGenerationFromStrings(allow_strings && (!realm || realm->allow_code_gen_strings));
   return napi_v8_clear_last_error(env);
+}
+
+napi_status NAPI_CDECL unofficial_napi_get_realm(napi_env env,
+                                                 napi_value value,
+                                                 unofficial_napi_realm* realm_out) {
+  if (env == nullptr || value == nullptr || realm_out == nullptr) return napi_invalid_arg;
+  *realm_out = nullptr;
+  v8::Local<v8::Value> raw = napi_v8_unwrap_value(value);
+  if (raw.IsEmpty() || !raw->IsObject()) return napi_object_expected;
+  // A sandbox becomes its realm's global, so both resolve through the
+  // creation context.
+  v8::HandleScope handle_scope(env->isolate);
+  v8::Local<v8::Object> object = raw.As<v8::Object>();
+  v8::Local<v8::Context> context;
+  if (!object->GetCreationContext().ToLocal(&context) || context->Global() != object) {
+    return napi_ok;
+  }
+  unofficial_napi_realm realm = RealmForContext(context);
+  if (realm != nullptr && realm->env == env) *realm_out = realm;
+  return napi_ok;
 }
 
 napi_status NAPI_CDECL unofficial_napi_enter_realm(napi_env env,

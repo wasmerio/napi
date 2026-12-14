@@ -448,31 +448,6 @@ fn guest_unofficial_napi_memory_pressure(
     unsafe { snapi_bridge_unofficial_memory_pressure(env_handle, level) }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn guest_unofficial_napi_set_realm_code_generation(
-    env: FunctionEnvMut<NapiEnv>,
-    napi_env: u32,
-    key_or_null: u32,
-    allow_strings: i32,
-    allow_wasm: i32,
-    strings_message: u32,
-    wasm_message: u32,
-    check: u32,
-) -> i32 {
-    let env_handle = snapi_env(&env, napi_env);
-    unsafe {
-        snapi_bridge_unofficial_contextify_set_code_generation(
-            env_handle,
-            key_or_null,
-            allow_strings,
-            allow_wasm,
-            strings_message,
-            wasm_message,
-            check,
-        )
-    }
-}
-
 #[allow(clippy::result_large_err)]
 fn guest_unofficial_napi_event_loop_checkpoint(
     cx: &mut Cx<'_>,
@@ -1626,6 +1601,31 @@ fn guest_unofficial_napi_get_realm(
         write_guest_u32(&mut env, realm_out_ptr, realm_id);
     }
     status
+}
+
+#[allow(clippy::too_many_arguments)]
+fn guest_unofficial_napi_set_realm_code_generation(
+    env: FunctionEnvMut<NapiEnv>,
+    napi_env: u32,
+    key_or_null: u32,
+    allow_strings: i32,
+    allow_wasm: i32,
+    strings_message: u32,
+    wasm_message: u32,
+    check: u32,
+) -> i32 {
+    let env_handle = snapi_env(&env, napi_env);
+    unsafe {
+        snapi_bridge_unofficial_contextify_set_code_generation(
+            env_handle,
+            key_or_null,
+            allow_strings,
+            allow_wasm,
+            strings_message,
+            wasm_message,
+            check,
+        )
+    }
 }
 
 /// `realm` is a guest realm id (0 for the env's own realm). The scope token is
@@ -5681,7 +5681,6 @@ pub fn register_napi_imports(
         "unofficial_napi_set_env_cleanup_callback" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_set_env_cleanup_callback),
         "unofficial_napi_release_env" => import(store, fe, guest_unofficial_napi_release_env),
         "unofficial_napi_collect_garbage" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_collect_garbage),
-        "unofficial_napi_set_realm_code_generation" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_set_realm_code_generation),
         "unofficial_napi_memory_pressure" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_memory_pressure),
         "unofficial_napi_event_loop_checkpoint" => import(store, fe, guest_unofficial_napi_event_loop_checkpoint),
         "unofficial_napi_create_uninitialized_arraybuffer" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_create_uninitialized_arraybuffer),
@@ -5735,6 +5734,7 @@ pub fn register_napi_imports(
         "unofficial_napi_contextify_compile_function" => import(store, fe, guest_unofficial_napi_contextify_compile_function),
         "unofficial_napi_create_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_create_realm),
         "unofficial_napi_get_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_get_realm),
+        "unofficial_napi_set_realm_code_generation" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_set_realm_code_generation),
         "unofficial_napi_enter_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_enter_realm),
         "unofficial_napi_leave_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_leave_realm),
         "unofficial_napi_run_script" => import(store, fe, guest_unofficial_napi_run_script),

@@ -1804,21 +1804,6 @@ fn guest_unofficial_napi_contextify_compile_function(
 // A guest realm id is the value id of the realm's global (its sandbox, when it
 // has one); 0 means the env's own realm.
 
-// No per-context code generation gate for a guest of the host's JS engine.
-#[allow(clippy::too_many_arguments)]
-fn guest_unofficial_napi_set_realm_code_generation(
-    _env: FunctionEnvMut<NapiEnv>,
-    _napi_env: u32,
-    _key_or_null: u32,
-    _allow_strings: i32,
-    _allow_wasm: i32,
-    _strings_message: u32,
-    _wasm_message: u32,
-    _check: u32,
-) -> i32 {
-    9
-}
-
 fn guest_unofficial_napi_create_realm(
     mut env: FunctionEnvMut<NapiEnv>,
     napi_env: u32,
@@ -1874,6 +1859,21 @@ fn guest_unofficial_napi_get_realm(
         write_guest_u32(&mut env, realm_out_ptr, realm);
     }
     status
+}
+
+// No per-context code generation gate for a guest of the host's JS engine.
+#[allow(clippy::too_many_arguments)]
+fn guest_unofficial_napi_set_realm_code_generation(
+    _env: FunctionEnvMut<NapiEnv>,
+    _napi_env: u32,
+    _key_or_null: u32,
+    _allow_strings: i32,
+    _allow_wasm: i32,
+    _strings_message: u32,
+    _wasm_message: u32,
+    _check: u32,
+) -> i32 {
+    9
 }
 
 /// `realm` is a guest realm id (0 for the env's own realm). The scope token is
@@ -6055,7 +6055,6 @@ pub fn register_napi_imports(
         "unofficial_napi_release_env" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_release_env),
         "unofficial_napi_collect_garbage" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_collect_garbage),
         "unofficial_napi_memory_pressure" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_memory_pressure),
-        "unofficial_napi_set_realm_code_generation" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_set_realm_code_generation),
         "unofficial_napi_event_loop_checkpoint" => event_loop_checkpoint_import(store, fe),
         "unofficial_napi_create_uninitialized_arraybuffer" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_create_uninitialized_arraybuffer),
         "unofficial_napi_acquire_buffer_lease" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_acquire_buffer_lease),
@@ -6108,6 +6107,7 @@ pub fn register_napi_imports(
         "unofficial_napi_contextify_compile_function" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_contextify_compile_function),
         "unofficial_napi_create_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_create_realm),
         "unofficial_napi_get_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_get_realm),
+        "unofficial_napi_set_realm_code_generation" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_set_realm_code_generation),
         "unofficial_napi_enter_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_enter_realm),
         "unofficial_napi_leave_realm" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_leave_realm),
         "unofficial_napi_run_script" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_run_script),

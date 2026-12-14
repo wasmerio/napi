@@ -104,6 +104,8 @@ struct unofficial_napi_realm__ {
   bool token_assigned = false;
   // The realm option. A restricted agent refuses wasm code in every realm.
   bool allow_code_gen_wasm = true;
+  // The creator's string restriction survives document policy changes.
+  bool allow_code_gen_strings = true;
 };
 
 // A realm N-API acts in: a scope opened with unofficial_napi_enter_realm, or

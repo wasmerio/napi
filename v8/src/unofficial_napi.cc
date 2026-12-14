@@ -76,22 +76,19 @@ v8::MaybeLocal<v8::String> TrustedScriptSource(v8::Local<v8::Context> context,
 v8::ModifyCodeGenerationFromStringsResult TrustedCodeGeneration(
     v8::Local<v8::Context> context, v8::Local<v8::Value> source, bool) {
   v8::ModifyCodeGenerationFromStringsResult result;
-  v8::Local<v8::String> trusted;
-  if (TrustedScriptSource(context, source).ToLocal(&trusted)) {
-    result.codegen_allowed = context->IsCodeGenerationFromStringsAllowed() ||
-                             NapiV8CheckCodeGeneration(context, "trusted-eval", trusted);
-    if (result.codegen_allowed) result.modified_source = trusted;
-  } else if (!source->IsString()) {
-    // eval(non-string) must return its argument unchanged, including when
-    // string codegen is disabled. Never stringify an unbranded object here.
-    result.codegen_allowed = true;
-  } else {
-    // A restricted realm may allow this source through its browser CSP check
-    // (for example, a report-only policy). Preserve V8's native source path.
-    result.codegen_allowed = context->IsCodeGenerationFromStringsAllowed() ||
-                             NapiV8CheckCodeGeneration(context, "eval", source.As<v8::String>());
-    if (result.codegen_allowed) result.modified_source = source.As<v8::String>();
+  v8::Local<v8::String> text;
+  const bool trusted = TrustedScriptSource(context, source).ToLocal(&text);
+  if (!trusted) {
+    // eval(non-string) returns its argument unchanged. Never coerce it here.
+    if (!source->IsString()) {
+      result.codegen_allowed = true;
+      return result;
+    }
+    text = source.As<v8::String>();
   }
+  result.codegen_allowed = context->IsCodeGenerationFromStringsAllowed() ||
+                           NapiV8CheckStringCodeGeneration(context, trusted, text);
+  if (result.codegen_allowed) result.modified_source = text;
   return result;
 }
 

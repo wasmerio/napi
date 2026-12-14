@@ -363,16 +363,6 @@ unsafe extern "C" {
     // Realm ids are the value id of the realm's global (its sandbox, when it
     // has one); 0 means the env's own realm. Like any value id, a realm id is
     // valid only while its scope frame is open.
-
-    pub fn snapi_bridge_unofficial_contextify_set_code_generation(
-        env: SnapiEnv,
-        key_id: u32,
-        allow_strings: i32,
-        allow_wasm: i32,
-        strings_message_id: u32,
-        wasm_message_id: u32,
-        check_id: u32,
-    ) -> i32;
     pub fn snapi_bridge_unofficial_create_realm(
         env: SnapiEnv,
         sandbox_id: u32,
@@ -389,6 +379,15 @@ unsafe extern "C" {
         env: SnapiEnv,
         value_id: u32,
         realm_out: *mut u32,
+    ) -> i32;
+    pub fn snapi_bridge_unofficial_contextify_set_code_generation(
+        env: SnapiEnv,
+        key_id: u32,
+        allow_strings: i32,
+        allow_wasm: i32,
+        strings_message_id: u32,
+        wasm_message_id: u32,
+        check_id: u32,
     ) -> i32;
     // Makes the realm `realm_id` (0: the env's own) current until
     // snapi_bridge_unofficial_leave_realm closes the scope written to

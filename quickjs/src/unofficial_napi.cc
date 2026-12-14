@@ -1271,12 +1271,6 @@ extern "C"
         return napi_ok;
     }
 
-    // No per-context code generation gate in this engine.
-    napi_status NAPI_CDECL unofficial_napi_set_realm_code_generation(
-        napi_env env, unofficial_napi_realm, bool, bool, napi_value, napi_value, napi_value)
-    {
-        return env == nullptr ? napi_invalid_arg : napi_generic_failure;
-    }
     napi_status NAPI_CDECL unofficial_napi_create_realm(
         napi_env env,
         const unofficial_napi_realm_options *options_or_null,
@@ -1307,6 +1301,13 @@ extern "C"
     {
         return napi_util__::check_env(env) ? env->contextify().get_realm(value, realm_out)
                                            : napi_invalid_arg;
+    }
+
+    // No per-context code generation gate in this engine.
+    napi_status NAPI_CDECL unofficial_napi_set_realm_code_generation(
+        napi_env env, unofficial_napi_realm, bool, bool, napi_value, napi_value, napi_value)
+    {
+        return env == nullptr ? napi_invalid_arg : napi_generic_failure;
     }
 
     napi_status NAPI_CDECL unofficial_napi_enter_realm(napi_env env,

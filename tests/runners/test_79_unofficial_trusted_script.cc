@@ -309,6 +309,42 @@ TEST_F(Test79UnofficialTrustedScript, KeepsEmbedderHookInstalledLater) {
   EXPECT_GT(g_embedder_hook_calls, 0u);
 }
 
+TEST_F(Test79UnofficialTrustedScript, PolicyChangesOnTheExistingMainContext) {
+  EnvScope s(runtime_.get());
+  EXPECT_TRUE(IsTrue(s.env, "globalThis.beforePolicy = {}; eval('1') === 1"));
+  ASSERT_EQ(unofficial_napi_set_realm_code_generation(
+      s.env, nullptr, false, true, nullptr, nullptr, nullptr), napi_ok);
+  EXPECT_TRUE(IsTrue(s.env,
+      "(() => { try { eval('1'); return false; } catch (e) { return e instanceof EvalError; } })()"));
+  EXPECT_TRUE(IsTrue(s.env,
+      "new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0])) instanceof WebAssembly.Module"));
+  ASSERT_EQ(unofficial_napi_set_realm_code_generation(
+      s.env, nullptr, true, true, nullptr, nullptr, nullptr), napi_ok);
+  EXPECT_TRUE(IsTrue(s.env, "eval('beforePolicy') === beforePolicy"));
+}
+
+TEST_F(Test79UnofficialTrustedScript, DocumentPolicyCannotLiftCreatorRestrictions) {
+  EnvScope s(runtime_.get());
+  unofficial_napi_realm_options options;
+  unofficial_napi_realm_options_init(&options);
+  options.allow_code_gen_strings = false;
+  options.allow_code_gen_wasm = false;
+  unofficial_napi_realm realm = nullptr;
+  napi_value global = nullptr;
+  ASSERT_EQ(unofficial_napi_create_realm(s.env, &options, &realm, &global), napi_ok);
+  napi_value check = nullptr;
+  ASSERT_EQ(napi_run_script(s.env, Str(s.env, "() => true"), &check), napi_ok);
+  for (bool allow : {false, true}) {
+    ASSERT_EQ(unofficial_napi_set_realm_code_generation(
+        s.env, realm, allow, allow, nullptr, nullptr, check), napi_ok);
+    EXPECT_TRUE(IsTrueIn(s.env, realm,
+        "(() => { try { eval('1'); return false; } catch (e) { return e instanceof EvalError; } })()"));
+    EXPECT_TRUE(IsTrueIn(s.env, realm,
+        "(() => { try { new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0])); return false; } "
+        "catch (e) { return e instanceof WebAssembly.CompileError; } })()"));
+  }
+}
+
 TEST_F(Test79UnofficialTrustedScript, CodeGenerationPolicyIsScopedToTheRealm) {
   EnvScope s(runtime_.get());
   unofficial_napi_realm_options options;
