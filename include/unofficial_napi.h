@@ -1197,17 +1197,12 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_notify_datetime_configu
 // a non-zero length is napi_invalid_arg. An id ICU does not know, and a
 // custom id such as GMT+05:00, are napi_invalid_arg and change nothing.
 // Every isolate takes the zone at its next event-loop checkpoint (or
-// unofficial_napi_refresh_intl_defaults); new isolates start with it. Date
+// unofficial_napi_notify_datetime_configuration_change); new isolates start with it. Date
 // follows it only with V8's default --icu-timezone-data (without it, Date
 // reads TZ). Providers without ICU (QuickJS, or a V8 library that exports
 // no ICU C API) return napi_generic_failure.
 NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_set_process_time_zone(const char* zone, size_t length);
 #endif
-
-// Unofficial helper. Takes a pending change to the process-wide Intl
-// defaults (today: the time zone) now, rather than at the next event-loop
-// checkpoint.
-NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_refresh_intl_defaults(napi_env env);
 
 // Unofficial helper. Sets this env's isolate's default locale (a BCP 47 tag
 // of up to 256 bytes; length 0: the process default again). napi_invalid_arg

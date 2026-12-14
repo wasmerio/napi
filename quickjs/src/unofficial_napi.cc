@@ -1213,11 +1213,6 @@ extern "C"
         return napi_generic_failure;
     }
 
-    napi_status NAPI_CDECL unofficial_napi_refresh_intl_defaults(napi_env env)
-    {
-        return napi_util__::check_env(env) ? napi_ok : napi_invalid_arg;
-    }
-
     napi_status NAPI_CDECL unofficial_napi_set_default_locale(napi_env env,
                                                               const char *tag,
                                                               size_t length)

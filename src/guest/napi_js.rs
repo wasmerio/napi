@@ -1034,11 +1034,6 @@ fn guest_unofficial_napi_notify_datetime_configuration_change(
     unsafe { snapi_bridge_unofficial_notify_datetime_configuration_change(env_handle) }
 }
 
-fn guest_unofficial_napi_refresh_intl_defaults(env: FunctionEnvMut<NapiEnv>, napi_env: u32) -> i32 {
-    let env_handle = snapi_env(&env, napi_env);
-    unsafe { snapi_bridge_unofficial_refresh_intl_defaults(env_handle) }
-}
-
 fn guest_unofficial_napi_set_default_locale(
     mut env: FunctionEnvMut<NapiEnv>,
     napi_env: u32,
@@ -6093,7 +6088,6 @@ pub fn register_napi_imports(
         "unofficial_napi_get_continuation_preserved_embedder_data" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_get_continuation_preserved_embedder_data),
         "unofficial_napi_set_continuation_preserved_embedder_data" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_set_continuation_preserved_embedder_data),
         "unofficial_napi_notify_datetime_configuration_change" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_notify_datetime_configuration_change),
-        "unofficial_napi_refresh_intl_defaults" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_refresh_intl_defaults),
         "unofficial_napi_set_default_locale" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_set_default_locale),
         "unofficial_napi_terminate_execution" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_terminate_execution),
         "unofficial_napi_cancel_terminate_execution" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_cancel_terminate_execution),

@@ -1,5 +1,5 @@
 //! A guest's `unofficial_napi_set_default_locale` and
-//! `unofficial_napi_refresh_intl_defaults` imports reach its env through real
+//! `unofficial_napi_notify_datetime_configuration_change` imports reach its env through real
 //! Wasmer dispatch and the C++ bridge. The engine side is covered by
 //! `tests/runners/test_71_unofficial_intl_overrides.cc`.
 //!
@@ -38,7 +38,7 @@ fn guest_sets_its_default_locale_through_the_import() {
     if !cfg!(napi_icu_overrides) {
         assert_eq!(guest.set_default_locale("de-DE"), NAPI_GENERIC_FAILURE);
         assert_eq!(guest.set_default_locale(""), NAPI_GENERIC_FAILURE);
-        assert_eq!(guest.refresh_intl_defaults(), 0);
+        assert_eq!(guest.notify_datetime_configuration_change(), 0);
         assert_eq!(guest.release(), 0);
         return;
     }
@@ -62,8 +62,15 @@ fn guest_sets_its_default_locale_through_the_import() {
     // Length 0: the process default again.
     assert_eq!(guest.set_default_locale_raw(u32::MAX, 0), 0);
     assert!(!default_locale_is(&mut guest, tag));
-    // No time zone change is pending.
-    assert_eq!(guest.refresh_intl_defaults(), 0);
+    // Exercise the existing Wasm notification on a live isolate. No
+    // checkpoint between the host change and the guest's Date query.
+    for (zone, offset) in [("Asia/Tokyo", -540), ("Pacific/Honolulu", 600)] {
+        wasmer_napi::set_process_time_zone(Some(zone)).unwrap();
+        assert_eq!(guest.notify_datetime_configuration_change(), 0);
+        assert_eq!(guest.number("new Date(0).getTimezoneOffset()"), offset);
+    }
+    wasmer_napi::set_process_time_zone(None).unwrap();
+    assert_eq!(guest.notify_datetime_configuration_change(), 0);
 
     // New tags until the process refuses one: `tag` took the first place.
     let mut accepted = 1;

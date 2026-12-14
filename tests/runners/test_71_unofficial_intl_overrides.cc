@@ -1,4 +1,4 @@
-// unofficial_napi_set_process_time_zone, unofficial_napi_refresh_intl_defaults
+// unofficial_napi_set_process_time_zone, unofficial_napi_notify_datetime_configuration_change
 // and unofficial_napi_set_default_locale.
 //
 // An embedder that emulates another time zone or locale (DevTools'
@@ -174,9 +174,9 @@ TEST_F(Test71UnofficialIntlOverrides, TimeZoneReachesDateAndIntlAtTheNextCheckpo
   EXPECT_EQ(Eval(s.env, kDateOffset), "600");
   EXPECT_EQ(Eval(s.env, kDateHours), "2");
 
-  // unofficial_napi_refresh_intl_defaults takes a change without a checkpoint.
+  // The existing TZ notification also invalidates Date before the next checkpoint.
   ASSERT_EQ(SetZone("Asia/Tokyo"), napi_ok);
-  ASSERT_EQ(unofficial_napi_refresh_intl_defaults(s.env), napi_ok);
+  ASSERT_EQ(unofficial_napi_notify_datetime_configuration_change(s.env), napi_ok);
   EXPECT_EQ(Eval(s.env, kIntlTimeZone), "Asia/Tokyo");
   EXPECT_EQ(Eval(s.env, kDateOffset), "-540");
   EXPECT_EQ(Eval(s.env, kDateHours), "21");
@@ -395,8 +395,8 @@ TEST_F(Test71UnofficialIntlOverrides, UnsupportedWithoutIcu) {
   EXPECT_EQ(SetZone("Asia/Tokyo"), napi_generic_failure);
   EXPECT_EQ(SetZone(nullptr), napi_generic_failure);
   EXPECT_EQ(unofficial_napi_set_process_time_zone(nullptr, 5), napi_invalid_arg);
-  EXPECT_EQ(unofficial_napi_refresh_intl_defaults(s.env), napi_ok);
-  EXPECT_EQ(unofficial_napi_refresh_intl_defaults(nullptr), napi_invalid_arg);
+  EXPECT_EQ(unofficial_napi_notify_datetime_configuration_change(s.env), napi_ok);
+  EXPECT_EQ(unofficial_napi_notify_datetime_configuration_change(nullptr), napi_invalid_arg);
   EXPECT_EQ(SetLocale(s.env, "de-DE"), napi_generic_failure);
   EXPECT_EQ(SetLocale(s.env, nullptr), napi_generic_failure);
   EXPECT_EQ(unofficial_napi_set_default_locale(s.env, nullptr, 2), napi_invalid_arg);

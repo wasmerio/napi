@@ -93,8 +93,8 @@ const WAT: &str = r#"(module
     (func $request_interrupt (param i32 i32 i32) (result i32)))
   (import "napi_extension_wasmer_v0" "unofficial_napi_set_default_locale"
     (func $set_default_locale (param i32 i32 i32) (result i32)))
-  (import "napi_extension_wasmer_v0" "unofficial_napi_refresh_intl_defaults"
-    (func $refresh_intl_defaults (param i32) (result i32)))
+  (import "napi_extension_wasmer_v0" "unofficial_napi_notify_datetime_configuration_change"
+    (func $notify_datetime_configuration_change (param i32) (result i32)))
   (import "napi" "napi_create_string_utf8"
     (func $create_string (param i32 i32 i32 i32) (result i32)))
   (import "napi" "napi_run_script" (func $run_script (param i32 i32 i32) (result i32)))
@@ -243,8 +243,8 @@ const WAT: &str = r#"(module
     (call $checkpoint (global.get $env) (i32.const 0) (i32.const 0) (i32.const 60)))
   (func (export "set_default_locale") (param $ptr i32) (param $len i32) (result i32)
     (call $set_default_locale (global.get $env) (local.get $ptr) (local.get $len)))
-  (func (export "refresh_intl_defaults") (result i32)
-    (call $refresh_intl_defaults (global.get $env)))
+  (func (export "notify_datetime_configuration_change") (result i32)
+    (call $notify_datetime_configuration_change (global.get $env)))
   (func (export "integer") (result i32)
     (if (call $get_int32 (global.get $env) (i32.load (i32.const 32)) (i32.const 44))
       (then unreachable))
@@ -607,9 +607,9 @@ impl Guest {
             .unwrap_or_else(|err| panic!("guest call set_default_locale trapped: {err}"))
     }
 
-    /// `unofficial_napi_refresh_intl_defaults`; returns the status.
-    pub fn refresh_intl_defaults(&mut self) -> i32 {
-        self.call0("refresh_intl_defaults")
+    /// `unofficial_napi_notify_datetime_configuration_change`; returns the status.
+    pub fn notify_datetime_configuration_change(&mut self) -> i32 {
+        self.call0("notify_datetime_configuration_change")
     }
 
     /// Runs `source` with `napi_run_script` and returns its int32 result.

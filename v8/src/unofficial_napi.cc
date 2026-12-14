@@ -3294,12 +3294,6 @@ napi_status NAPI_CDECL unofficial_napi_set_process_time_zone(
 #endif
 }
 
-napi_status NAPI_CDECL unofficial_napi_refresh_intl_defaults(napi_env env) {
-  if (env == nullptr || env->isolate == nullptr) return napi_invalid_arg;
-  RefreshTimeZoneFor(env->isolate, false);
-  return napi_ok;
-}
-
 napi_status NAPI_CDECL unofficial_napi_set_default_locale(napi_env env, const char* tag, size_t length) {
   if (env == nullptr || env->isolate == nullptr || (tag == nullptr && length != 0) || length > 256) {
     return napi_invalid_arg;

@@ -354,7 +354,6 @@ unsafe extern "C" {
     ) -> i32;
     pub fn snapi_bridge_unofficial_message_drop(payload: u32);
     pub fn snapi_bridge_unofficial_notify_datetime_configuration_change(env: SnapiEnv) -> i32;
-    pub fn snapi_bridge_unofficial_refresh_intl_defaults(env: SnapiEnv) -> i32;
     pub fn snapi_bridge_unofficial_set_default_locale(
         env: SnapiEnv,
         tag: *const std::ffi::c_char,
