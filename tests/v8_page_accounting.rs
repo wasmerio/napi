@@ -28,6 +28,8 @@ unsafe extern "C" {
     fn snapi_v8_test_code_detach_regions_visited() -> usize;
     fn snapi_v8_unattributed_page_reservations() -> u64;
     fn snapi_v8_standalone_pool_created() -> bool;
+    fn snapi_v8_test_allocate_page_size() -> usize;
+    fn snapi_v8_test_commit_page_size() -> usize;
     fn snapi_v8_test_page_reserve(
         hint: *mut c_void,
         length: usize,
@@ -42,11 +44,23 @@ unsafe extern "C" {
     fn snapi_v8_test_page_free(address: *mut c_void, length: usize) -> bool;
 }
 
+// Reservations must honor the allocator's alignment. Permissions and
+// charges use its commit granularity, which can differ from the alignment.
+// Query after creating an environment, when V8 has installed the allocator.
+fn page_sizes() -> (usize, usize) {
+    let alignment = unsafe { snapi_v8_test_allocate_page_size() };
+    let page = unsafe { snapi_v8_test_commit_page_size() };
+    assert!(alignment.is_power_of_two() && page.is_power_of_two());
+    assert_eq!(alignment % page, 0);
+    (alignment, page)
+}
+
 #[test]
 fn resizable_buffers_charge_commits_and_deny_softly() {
     let lane = Lane::new(64 * MIB);
     let env = lane.env();
     let acct = Arc::clone(&lane.accountant);
+    let page = page_sizes().1 as u64;
     let denials = unsafe { snapi_v8_page_charge_denials() };
 
     // A reservation alone is not charged.
@@ -58,11 +72,11 @@ fn resizable_buffers_charge_commits_and_deny_softly() {
 
     // Shrinking decommits the suffix (ResizeInPlace at an offset).
     env.eval("ab.resize((4 << 20) + 1); ''");
-    assert_eq!(acct.charged(), 4 * MIB + 4096);
+    assert_eq!(acct.charged(), 4 * MIB + page);
 
     // Growth past the limit is a RangeError; the buffer and context survive.
     assert_eq!(env.eval(&outcome("ab.resize(128 << 20)")), "RangeError");
-    assert_eq!(acct.charged(), 4 * MIB + 4096);
+    assert_eq!(acct.charged(), 4 * MIB + page);
     assert_eq!(
         env.eval("String(ab.byteLength)"),
         ((4 << 20) + 1).to_string()
@@ -72,7 +86,7 @@ fn resizable_buffers_charge_commits_and_deny_softly() {
 
     // Growable SharedArrayBuffers share the path.
     env.eval("globalThis.sab = new SharedArrayBuffer(0, { maxByteLength: 1 << 30 }); sab.grow(8 << 20); ''");
-    assert_eq!(acct.charged(), 12 * MIB + 4096);
+    assert_eq!(acct.charged(), 12 * MIB + page);
     assert_eq!(env.eval(&outcome("sab.grow(256 << 20)")), "RangeError");
     assert_eq!(env.eval("String(sab.byteLength)"), (8u64 << 20).to_string());
 
@@ -83,7 +97,7 @@ fn resizable_buffers_charge_commits_and_deny_softly() {
         )),
         "RangeError"
     );
-    assert_eq!(acct.charged(), 12 * MIB + 4096);
+    assert_eq!(acct.charged(), 12 * MIB + page);
 
     // Freed capacity can be used again.
     env.eval("ab.resize(0); ab.resize(48 << 20); ''");
@@ -220,11 +234,13 @@ fn classification_and_fail_closed_rule() {
     lane.env().release();
     assert!(!unsafe { snapi_v8_standalone_pool_created() });
     let acct = Arc::clone(&lane.accountant);
-    let page = 4096;
+    let (alignment, page) = page_sizes();
 
     // A buffer-shaped reservation no context can be billed for is refused.
     let unattributed = unsafe { snapi_v8_unattributed_page_reservations() };
-    assert!(unsafe { snapi_v8_test_page_reserve(ptr::null_mut(), MIB as usize, page) }.is_null());
+    assert!(
+        unsafe { snapi_v8_test_page_reserve(ptr::null_mut(), MIB as usize, alignment) }.is_null()
+    );
     assert!(unsafe { snapi_v8_unattributed_page_reservations() } > unattributed);
 
     // Large-alignment reservations are V8's own and pass unmetered.
@@ -235,7 +251,8 @@ fn classification_and_fail_closed_rule() {
     assert!(unsafe { snapi_v8_test_page_free(cage, 1 << 30) });
 
     let _bound = lane.bind();
-    let region = unsafe { snapi_v8_test_page_reserve(ptr::null_mut(), 4 * MIB as usize, page) };
+    let region =
+        unsafe { snapi_v8_test_page_reserve(ptr::null_mut(), 4 * MIB as usize, alignment) };
     assert!(!region.is_null());
     assert!(unsafe { snapi_v8_test_page_set_permissions(region, 512 << 10, READ_WRITE, true) });
     assert_eq!(acct.charged(), 512 << 10);
@@ -393,9 +410,9 @@ fn transferred_buffers_move_their_charge() {
 #[test]
 fn excluded_ranges_are_trimmed_and_overflow_stays_correct() {
     const GIB: usize = 1 << 30;
-    let page = 4096;
     let lane = Lane::new(64 * MIB);
     lane.env().release();
+    let (alignment, page) = page_sizes();
     let acct = Arc::clone(&lane.accountant);
 
     // A cage-shaped reservation is excluded from metering. Unmapping part of
@@ -407,7 +424,7 @@ fn excluded_ranges_are_trimmed_and_overflow_stays_correct() {
     assert!(unsafe { snapi_v8_test_page_free(upper, GIB / 2) });
     {
         let _bound = lane.bind();
-        let region = unsafe { snapi_v8_test_page_reserve(upper, 4 * MIB as usize, page) };
+        let region = unsafe { snapi_v8_test_page_reserve(upper, 4 * MIB as usize, alignment) };
         assert!(!region.is_null());
         // Placement is only a hint: another test may have mapped the freed
         // space meanwhile. Then there is nothing to check here.
@@ -441,7 +458,8 @@ fn excluded_ranges_are_trimmed_and_overflow_stays_correct() {
     assert_eq!(acct.charged(), 0);
     {
         let _bound = lane.bind();
-        let region = unsafe { snapi_v8_test_page_reserve(ptr::null_mut(), 4 * MIB as usize, page) };
+        let region =
+            unsafe { snapi_v8_test_page_reserve(ptr::null_mut(), 4 * MIB as usize, alignment) };
         assert!(unsafe {
             snapi_v8_test_page_set_permissions(region, MIB as usize, READ_WRITE, true)
         });
@@ -463,16 +481,17 @@ fn set_permissions_hot_path_overhead() {
     const ITERATIONS: usize = 200_000;
     let lane = Lane::new(64 * MIB);
     let env = lane.env();
+    let (_, page) = page_sizes();
     // Keep one tracked region alive so the filter cannot short-circuit on an
     // empty region map.
-    env.eval("globalThis.ab = new ArrayBuffer(0, { maxByteLength: 1 << 20 }); ab.resize(4096); ''");
+    env.eval("globalThis.ab = new ArrayBuffer(0, { maxByteLength: 1 << 20 }); ab.resize(1); ''");
     let cage = unsafe { snapi_v8_test_page_reserve(ptr::null_mut(), 1 << 30, 1 << 30) };
     assert!(!cage.is_null());
     let run = |metered: bool| {
         let start = Instant::now();
         for _ in 0..ITERATIONS {
-            assert!(unsafe { snapi_v8_test_page_set_permissions(cage, 4096, READ_WRITE, metered) });
-            assert!(unsafe { snapi_v8_test_page_set_permissions(cage, 4096, NO_ACCESS, metered) });
+            assert!(unsafe { snapi_v8_test_page_set_permissions(cage, page, READ_WRITE, metered) });
+            assert!(unsafe { snapi_v8_test_page_set_permissions(cage, page, NO_ACCESS, metered) });
         }
         start.elapsed().as_nanos() as f64 / (2 * ITERATIONS) as f64
     };
