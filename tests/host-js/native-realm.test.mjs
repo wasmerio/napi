@@ -70,8 +70,62 @@ test('a native realm serves one environment and no secondary contexts', () => {
   const registry = api.wasmer_napi_create_realm_registry();
   assert.throws(() => api.wasmer_napi_create_realm_context(registry, null), /Secondary contexts/);
   assert.throws(() => api.wasmer_napi_create_realm_context(registry, {}), /Secondary contexts/);
-  assert.throws(() => api.wasmer_napi_compile_function(scope, [{}], [], 'return 42;', ''), /Context extensions/);
   assert.throws(() => api.wasmer_napi_compile_module(scope, 'export default 42;', ''), /module/);
+});
+
+test('a native realm compiles functions inside context extensions, as V8 does', () => {
+  const { api, context } = load(true);
+  const root = api.wasmer_napi_create_global_context();
+  const scope = api.wasmer_napi_global_context_scope(root);
+  api.wasmer_napi_context_run_script(root, 'let lexical = "global lexical"; var shadowed = "global";', 'setup.js', 0, 0);
+  // An HTML event handler's scopes: document, form, element (innermost).
+  const documentScope = { title: 'document', shadowed: 'document', which: 'document' };
+  const formScope = { action: 'form', shadowed: 'form' };
+  const elementScope = { id: 'element', shadowed: 'element', [Symbol.unscopables]: { which: true } };
+  elementScope.which = 'element (unscopable)';
+  const handler = api.wasmer_napi_compile_function(scope, [documentScope, formScope, elementScope], ['event'],
+    'return [event, shadowed, title, action, id, which, lexical, typeof __wasmerNapiContextExtensions];', 'handler');
+  assert.deepEqual(Array.from(handler('click')),
+    ['click', 'element', 'document', 'form', 'element', 'document', 'global lexical', 'undefined']);
+  // Assignments to a scope's property write that object, others the global.
+  api.wasmer_napi_compile_function(scope, [elementScope], [], 'id = "changed"; fresh = 1;', '')();
+  assert.equal(elementScope.id, 'changed');
+  assert.equal(vm.runInContext('fresh', context), 1);
+  // A strict body is still allowed, and its function is the Worker realm's.
+  const strict = api.wasmer_napi_compile_function(scope, [elementScope], [], "'use strict'; return this;", '');
+  assert.equal(strict(), undefined);
+  assert.equal(Object.getPrototypeOf(strict), vm.runInContext('Function.prototype', context));
+  // The body is parsed alone: one that would close the wrapper and run code
+  // outside it is a SyntaxError of the Worker realm, and nothing runs.
+  const WorkerSyntaxError = vm.runInContext('SyntaxError', context);
+  assert.throws(() => api.wasmer_napi_compile_function(scope, [elementScope], [],
+    'return 1 }, globalThis.ran = 1, function () { return 2', ''), WorkerSyntaxError);
+  assert.equal(vm.runInContext('typeof ran', context), 'undefined');
+  assert.throws(() => api.wasmer_napi_compile_function(scope, [elementScope], [], 'return (', ''),
+    WorkerSyntaxError);
+  // Nothing an extension defines changes which objects are the scopes, and
+  // the body reaches no array of them.
+  vm.runInContext(`Object.defineProperty(Object.prototype, '__wasmerNapiContextExtensions', {
+    configurable: true, get() { return [{ id: 'swapped' }, { id: 'swapped' }]; }, set() {} });`, context);
+  const probe = api.wasmer_napi_compile_function(scope, [{ arguments: 'shadow' }, { id: 'inner' }], ['event'],
+    'return [id, arguments.length, arguments[0]];', '');
+  assert.deepEqual(Array.from(probe('click')), ['inner', 1, 'click']);
+  vm.runInContext("delete Object.prototype.__wasmerNapiContextExtensions", context);
+});
+
+test('context extensions reject primitives and respect unscopables', () => {
+  const { api } = load(true);
+  const scope = api.wasmer_napi_global_context_scope(api.wasmer_napi_create_global_context());
+  const compile = extensions => api.wasmer_napi_compile_function(scope, extensions, [], 'return id;', '');
+  for (const value of [null, undefined, 0, false, 'text']) {
+    assert.throws(() => compile([value]), /context extension/);
+  }
+  const outer = { id: 5 };
+  const inner = { id: 7, [Symbol.unscopables]: { id: true } };
+  const handler = compile([outer, inner]);
+  assert.equal(handler(), 5);
+  inner[Symbol.unscopables].id = false;
+  assert.equal(handler(), 7);
 });
 
 test('a createRealm hook makes frame realms, which run their own scripts', () => {

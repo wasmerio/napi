@@ -103,6 +103,42 @@ pub fn set_v8_worker_threads(count: Option<u32>) -> Result<(), WorkerThreadsAlre
     Ok(())
 }
 
+/// The callback records of the V8 envs this thread owns, summed: a
+/// diagnostic for tests and traces. Each function a guest makes through
+/// N-API holds a registration and a binding for its callback, and a payload
+/// in the engine; all three go when V8 collects the function.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CallbackRecordCounts {
+    /// Callback registrations (guest function pointer and data).
+    pub registrations: u64,
+    /// Bindings: the data of live functions.
+    pub bindings: u64,
+    /// The engine's function callback payloads.
+    pub payloads: u64,
+    /// Bindings made over the envs' lives.
+    pub made: u64,
+    /// Bindings freed because V8 collected their functions.
+    pub freed: u64,
+    /// Envs counted.
+    pub envs: u64,
+}
+
+/// See [`CallbackRecordCounts`].
+#[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+pub fn callback_record_counts() -> CallbackRecordCounts {
+    let mut out = [0u64; 6];
+    // Safety: the callee writes six u64s into `out`.
+    unsafe { snapi::snapi_bridge_callback_record_counts(out.as_mut_ptr()) };
+    CallbackRecordCounts {
+        registrations: out[0],
+        bindings: out[1],
+        payloads: out[2],
+        made: out[3],
+        freed: out[4],
+        envs: out[5],
+    }
+}
+
 /// Sets the process's default time zone, which V8's `Intl` and `Date` use
 /// (DevTools' `Emulation.setTimezoneOverride`): an IANA id, or `None` for the
 /// host's zone again, re-detected from `TZ`. It is process-wide, as V8's Intl

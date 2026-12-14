@@ -79,6 +79,7 @@ unsafe extern "C" {
     #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
     pub fn snapi_bridge_set_foreground_task_waker(waker: Option<extern "C" fn()>);
     pub fn snapi_bridge_set_v8_worker_thread_count(count: u32) -> i32;
+    pub fn snapi_bridge_callback_record_counts(out: *mut u64);
     // Host only: the JS backend has no process time zone to set.
     #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
     pub fn snapi_bridge_set_process_time_zone(zone: *const std::ffi::c_char, length: usize) -> i32;
