@@ -20,6 +20,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     env:
+      EXTRA_CMAKE_ARGS: -DNAPI_BUILD_TEMPORAL=ON
       SCCACHE_GHA_ENABLED: "true"
       CC: clang
       CXX: clang++
