@@ -1,7 +1,9 @@
-// The WebAssembly JS API over a Wasm C API, for engines without their own.
-// See napi_webassembly.h.
+// The WebAssembly JS API over a Wasm C API, for engines without their own:
+// napi_webassembly_create and napi_webassembly_install (napi_webassembly.h).
+// What it needs from the provider is in napi_webassembly_engine.h.
 
-#include "webassembly/napi_webassembly.h"
+#include "napi_webassembly.h"
+#include "napi_webassembly_engine.h"
 
 #include "unofficial_napi.h"
 
@@ -358,17 +360,20 @@ bool GetOptionalBool(napi_env env, napi_value object, const char *name,
   return napi_get_value_bool(env, value, out) == napi_ok;
 }
 
+WasmState *GetState(napi_env env);
+
 napi_value CreateErrorObject(napi_env env, const char *name,
                              const std::string &message) {
   napi_value message_value = MakeString(env, message);
   napi_value error = nullptr;
-  napi_value global = nullptr;
   napi_value webassembly = nullptr;
   napi_value ctor = nullptr;
   bool used_wasm_ctor = false;
-  if (napi_get_global(env, &global) == napi_ok &&
-      GetNamed(env, global, "WebAssembly", &webassembly) &&
-      !IsUndefined(env, webassembly) &&
+  WasmState *state = GetState(env);
+  if (state != nullptr && state->webassembly_ref != nullptr &&
+      napi_get_reference_value(env, state->webassembly_ref, &webassembly) ==
+          napi_ok &&
+      webassembly != nullptr &&
       GetNamed(env, webassembly, name, &ctor) && !IsUndefined(env, ctor)) {
     napi_valuetype ctor_type = napi_undefined;
     if (napi_typeof(env, ctor, &ctor_type) == napi_ok &&
@@ -555,7 +560,14 @@ WasmState *GetState(napi_env env) {
   return static_cast<WasmState *>(napi_webassembly_engine::get_state(env));
 }
 
-WasmState *EnsureState(napi_env env, std::string *error_out) {
+extern const napi_webassembly_engine::message_hooks kMessageHooks;
+
+// The env's state, made on first use. `refused` is set when the provider
+// cannot keep one: its engine has its own WebAssembly.
+WasmState *EnsureState(napi_env env, std::string *error_out,
+                       bool *refused = nullptr) {
+  if (refused != nullptr)
+    *refused = false;
   if (auto *existing = GetState(env); existing != nullptr)
     return existing;
   auto *state = new WasmState(env);
@@ -564,10 +576,13 @@ WasmState *EnsureState(napi_env env, std::string *error_out) {
     return nullptr;
   }
   if (!napi_webassembly_engine::set_state(
-          env, state, [](void *data) { delete static_cast<WasmState *>(data); })) {
+          env, state, [](void *data) { delete static_cast<WasmState *>(data); },
+          &kMessageHooks)) {
     delete state;
+    if (refused != nullptr)
+      *refused = true;
     if (error_out != nullptr)
-      *error_out = "Failed to keep the WebAssembly state";
+      *error_out = "This engine has its own WebAssembly";
     return nullptr;
   }
   return state;
@@ -1937,7 +1952,7 @@ napi_value MemoryBufferGetter(napi_env env, napi_callback_info info) {
                        "Failed to retain host WebAssembly.Memory storage");
       return nullptr;
     }
-    static const napi_webassembly::remote_memory_ops kHostMemoryOps = {
+    static const napi_webassembly_engine::remote_memory_ops kHostMemoryOps = {
         HostMemoryRead, HostMemoryWrite, HostMemoryAtomic, HostMemoryWait,
         HostMemoryNotify};
     napi_value host_buffer = nullptr;
@@ -2495,7 +2510,8 @@ napi_status DefineValue(
   return napi_define_properties(env, object, 1, &desc);
 }
 
-bool InstallJsWrappers(napi_env env, std::string *error_out) {
+bool InstallJsWrappers(napi_env env, napi_value webassembly,
+                       std::string *error_out) {
   static const char *kScript = R"JS(
 (function(WA) {
   'use strict';
@@ -2568,11 +2584,16 @@ bool InstallJsWrappers(napi_env env, std::string *error_out) {
   if (typeof Symbol === 'function' && Symbol.toStringTag) {
     Object.defineProperty(WA, Symbol.toStringTag, { value: 'WebAssembly', configurable: true });
   }
-})(globalThis.WebAssembly);
+})
 )JS";
   napi_value source = MakeString(env, kScript);
+  napi_value wrap = nullptr;
+  napi_value global = nullptr;
   napi_value result = nullptr;
-  if (napi_run_script(env, source, &result) == napi_ok)
+  if (napi_run_script(env, source, &wrap) == napi_ok &&
+      napi_get_global(env, &global) == napi_ok &&
+      napi_call_function(env, global, wrap, 1, &webassembly, &result) ==
+          napi_ok)
     return true;
   if (error_out != nullptr) {
     *error_out = "Failed to install the WebAssembly JS wrappers";
@@ -2598,28 +2619,19 @@ bool StoreConstructorRef(napi_env env, napi_value ctor, napi_ref *ref) {
   return napi_create_reference(env, ctor, 1, ref) == napi_ok;
 }
 
-bool InstallWebAssembly(napi_env env, std::string *error_out) {
-  if (env == nullptr) {
-    if (error_out != nullptr)
-      *error_out = "Invalid environment";
-    return false;
-  }
-
-  napi_value global = nullptr;
-  if (napi_get_global(env, &global) != napi_ok || global == nullptr) {
-    if (error_out != nullptr)
-      *error_out = "Failed to fetch global object";
-    return false;
-  }
-  napi_value existing = nullptr;
-  if (GetNamed(env, global, "WebAssembly", &existing) &&
-      !IsUndefined(env, existing)) {
-    return true;
-  }
-
-  WasmState *state = EnsureState(env, error_out);
+// The env's WebAssembly namespace, made on first use. One per env: the
+// objects the extension makes itself (a message's Module, an instance's
+// exported Memory) take their constructors from it.
+bool CreateNamespace(napi_env env, napi_value *result, std::string *error_out,
+                     bool *refused) {
+  WasmState *state = EnsureState(env, error_out, refused);
   if (state == nullptr)
     return false;
+  if (state->webassembly_ref != nullptr &&
+      napi_get_reference_value(env, state->webassembly_ref, result) ==
+          napi_ok &&
+      *result != nullptr)
+    return true;
 
   napi_value webassembly = nullptr;
   if (napi_create_object(env, &webassembly) != napi_ok ||
@@ -2719,37 +2731,38 @@ bool InstallWebAssembly(napi_env env, std::string *error_out) {
   DefineValue(env, webassembly, "__napiModuleExports", exports);
   DefineValue(env, webassembly, "__napiModuleCustomSections", custom_sections);
 
-  if (DefineValue(env, global, "WebAssembly", webassembly,
-                  static_cast<napi_property_attributes>(
-                      napi_writable | napi_configurable)) != napi_ok) {
+  if (!InstallJsWrappers(env, webassembly, error_out))
+    return false;
+  DeleteRefIfPresent(env, &state->webassembly_ref);
+  if (napi_create_reference(env, webassembly, 1, &state->webassembly_ref) !=
+      napi_ok) {
     if (error_out != nullptr)
-      *error_out = "Failed to install global WebAssembly";
+      *error_out = "Failed to retain the WebAssembly namespace";
     return false;
   }
-  DeleteRefIfPresent(env, &state->webassembly_ref);
-  napi_create_reference(env, webassembly, 1, &state->webassembly_ref);
+  *result = webassembly;
+  return true;
+}
 
-  return InstallJsWrappers(env, error_out);
+// A failure of CreateNamespace as N-API reports it: napi_generic_failure,
+// with nothing thrown, when the engine has its own WebAssembly; otherwise
+// the exception, or an Error with the reason, stays pending.
+napi_status ReportFailure(napi_env env, const std::string &error,
+                          bool refused) {
+  if (refused)
+    return napi_generic_failure;
+  bool pending = false;
+  if (napi_is_exception_pending(env, &pending) == napi_ok && !pending)
+    napi_throw_error(env, nullptr,
+                     error.empty() ? "Failed to create WebAssembly"
+                                   : error.c_str());
+  return napi_pending_exception;
 }
 
 } // namespace
 
-namespace napi_webassembly
+namespace
 {
-    bool install(napi_env env)
-    {
-        std::string error;
-        if (InstallWebAssembly(env, &error))
-            return true;
-        bool pending = false;
-        if (napi_is_exception_pending(env, &pending) == napi_ok && pending)
-        {
-            napi_value ignored = nullptr;
-            napi_get_and_clear_last_exception(env, &ignored);
-        }
-        return false;
-    }
-
     bool has_serializable_objects(napi_env env)
     {
         WasmState *state = env != nullptr ? GetState(env) : nullptr;
@@ -2870,4 +2883,40 @@ namespace napi_webassembly
         }
         return *result != nullptr ? napi_ok : napi_generic_failure;
     }
+
+    const napi_webassembly_engine::message_hooks kMessageHooks = {
+        has_serializable_objects,
+        is_serializable_object,
+        serialize_object,
+        deserialize_object,
+    };
+}
+
+extern "C" napi_status NAPI_CDECL napi_webassembly_create(napi_env env,
+                                                         napi_value *result) {
+  if (env == nullptr || result == nullptr)
+    return napi_invalid_arg;
+  *result = nullptr;
+  std::string error;
+  bool refused = false;
+  if (CreateNamespace(env, result, &error, &refused))
+    return napi_ok;
+  return ReportFailure(env, error, refused);
+}
+
+extern "C" napi_status NAPI_CDECL napi_webassembly_install(napi_env env) {
+  if (env == nullptr)
+    return napi_invalid_arg;
+  napi_value global = nullptr;
+  if (napi_get_global(env, &global) != napi_ok || global == nullptr)
+    return napi_generic_failure;
+  napi_value existing = nullptr;
+  if (GetNamed(env, global, "WebAssembly", &existing) &&
+      !IsUndefined(env, existing))
+    return napi_ok;
+  napi_value webassembly = nullptr;
+  napi_status status = napi_webassembly_create(env, &webassembly);
+  if (status != napi_ok)
+    return status;
+  return DefineValue(env, global, "WebAssembly", webassembly);
 }

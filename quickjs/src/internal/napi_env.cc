@@ -827,7 +827,8 @@ void napi_env__::set_instance_data(void *data, napi_finalize finalize_cb, void *
   instance_data_finalize_hint_ = finalize_hint;
 }
 
-bool napi_env__::set_webassembly_state(void *state, void (*destroy)(void *state))
+bool napi_env__::set_webassembly_state(void *state, void (*destroy)(void *state),
+                                       const napi_webassembly_engine::message_hooks *hooks)
 {
   if (webassembly_state_ != nullptr || state == nullptr)
     return false;
@@ -839,6 +840,7 @@ bool napi_env__::set_webassembly_state(void *state, void (*destroy)(void *state)
     auto *destroy_state = env->webassembly_state_destroy_;
     env->webassembly_state_ = nullptr;
     env->webassembly_state_destroy_ = nullptr;
+    env->webassembly_message_hooks_ = nullptr;
     if (owned != nullptr && destroy_state != nullptr)
       destroy_state(owned);
   };
@@ -846,12 +848,18 @@ bool napi_env__::set_webassembly_state(void *state, void (*destroy)(void *state)
     return false;
   webassembly_state_ = state;
   webassembly_state_destroy_ = destroy;
+  webassembly_message_hooks_ = hooks;
   return true;
 }
 
 void *napi_env__::webassembly_state() const
 {
   return webassembly_state_;
+}
+
+const napi_webassembly_engine::message_hooks *napi_env__::webassembly_message_hooks() const
+{
+  return webassembly_message_hooks_;
 }
 
 napi_status napi_env__::add_cleanup_hook(napi_cleanup_hook hook, void *arg)

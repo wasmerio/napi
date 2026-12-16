@@ -16,9 +16,6 @@ extern "C" napi_status NAPI_CDECL node_api_set_prototype(napi_env env,
 #include "internal/napi_util.h"
 #include "internal/napi_shared_array_buffer.h"
 #include "internal/quickjs_trace.h"
-#if defined(NAPI_WEBASSEMBLY)
-#include "webassembly/napi_webassembly.h"
-#endif
 #include "napi_compat.h"
 #include "napi_testing.h"
 #include "node_api.h"
@@ -187,13 +184,6 @@ namespace
         JS_SetContextOpaque(context, env);
         agent->attach_promise_hook();
         agent->attach_module_hooks();
-#if defined(NAPI_WEBASSEMBLY)
-        // QuickJS has no WebAssembly: napi's, over the Wasm C API, stands in
-        // for it, as V8's own does in every env. An env that cannot have it
-        // (no engine) goes without, as V8 does with --no-expose-wasm.
-        napi_webassembly::install(env);
-#endif
-
         *result = env;
         return napi_ok;
     }

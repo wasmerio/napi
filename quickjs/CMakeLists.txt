@@ -138,18 +138,6 @@ if(TARGET qjs)
 elseif(NAPI_QUICKJS_LIBRARY)
   target_link_libraries(napi_quickjs PUBLIC "${NAPI_QUICKJS_LIBRARY}")
 endif()
-# QuickJS has no WebAssembly. Set this to a target that provides a Wasm C API
-# (wasm.h and its library, with Wasmer's shared memory extensions) to build
-# napi's WebAssembly (lib/src/webassembly), which every env then has, as with
-# V8. A WASIX build imports the C API from its host (napi's runner serves it),
-# so the target need only provide wasm.h there.
-set(NAPI_WEBASSEMBLY_C_API_TARGET "" CACHE STRING
-  "Target providing the Wasm C API for napi's WebAssembly; empty for none")
-if(NAPI_WEBASSEMBLY_C_API_TARGET)
-  target_sources(napi_quickjs PRIVATE ../lib/src/webassembly/napi_webassembly.cc)
-  target_link_libraries(napi_quickjs PUBLIC ${NAPI_WEBASSEMBLY_C_API_TARGET})
-  target_compile_definitions(napi_quickjs PRIVATE NAPI_WEBASSEMBLY=1)
-endif()
 if(NAPI_QUICKJS_EXTRA_LIBS)
   target_link_libraries(napi_quickjs PUBLIC ${NAPI_QUICKJS_EXTRA_LIBS})
 endif()

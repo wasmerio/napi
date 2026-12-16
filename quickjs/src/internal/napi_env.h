@@ -2,6 +2,12 @@
 #define NAPI_QUICKJS_ENV_H_
 
 #include "../../../include/js_native_api.h"
+
+namespace napi_webassembly_engine
+{
+  struct message_hooks;
+}
+
 #include "../../../include/node_api_types.h"
 #include "../../../include/unofficial_napi.h"
 #include "napi_agent.h"
@@ -195,10 +201,14 @@ struct napi_env__
   bool attach_embedder_hooks(const unofficial_napi_env_hooks &hooks);
   // unofficial_napi_set_env_cleanup_callback: false if another is set.
   bool set_embedder_cleanup(unofficial_napi_env_cleanup_callback callback, void *data);
-  // napi's WebAssembly module's state (lib/src/webassembly), destroyed by
-  // `destroy` as the env's cleanup hooks run at its release. False if set.
-  bool set_webassembly_state(void *state, void (*destroy)(void *state));
+  // The WebAssembly extension's state (extensions/webassembly), destroyed by
+  // `destroy` as the env's cleanup hooks run at its release, and the hooks
+  // the env's messages use. False if set.
+  bool set_webassembly_state(void *state, void (*destroy)(void *state),
+                             const napi_webassembly_engine::message_hooks *hooks);
   void *webassembly_state() const;
+  // Null until the extension has a state in this env.
+  const napi_webassembly_engine::message_hooks *webassembly_message_hooks() const;
 
   // At release: drops the exception a hook or finalizer left pending.
   void drop_finalizer_exception();
@@ -267,6 +277,7 @@ private:
   void *embedder_cleanup_data_ = nullptr;
   void *webassembly_state_ = nullptr;
   void (*webassembly_state_destroy_)(void *state) = nullptr;
+  const napi_webassembly_engine::message_hooks *webassembly_message_hooks_ = nullptr;
 
   // Hints whose finalizers have yet to run, the most recent first. Declared
   // before the hints' allocator, so it is destroyed after every hint.

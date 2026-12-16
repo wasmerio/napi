@@ -3,36 +3,19 @@
 
 #include "internal/napi_webassembly_message.h"
 
+#include "internal/napi_env.h"
 #include "internal/napi_util.h"
 #include "internal/napi_value.h"
-
-#if defined(NAPI_WEBASSEMBLY)
-#include "webassembly/napi_webassembly.h"
+#include "napi_webassembly_engine.h"
 
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#endif
 
 namespace quickjs::detail
 {
-#if !defined(NAPI_WEBASSEMBLY)
-    napi_status napi_webassembly_message__::wrap(napi_env, JSValueConst, JSValue *envelope)
-    {
-        *envelope = JS_UNDEFINED;
-        return napi_ok;
-    }
-
-    napi_status napi_webassembly_message__::unwrap(napi_env env, JSValue envelope,
-                                                   JSValue *value)
-    {
-        JS_FreeValue(napi_util__::context(env), envelope);
-        *value = JS_UNDEFINED;
-        return napi_generic_failure;
-    }
-#else
     namespace
     {
         // A JSValue that this frees.
@@ -89,7 +72,8 @@ namespace quickjs::detail
         class message_walk final
         {
         public:
-            explicit message_walk(napi_env env) : env_(env), ctx_(napi_util__::context(env)) {}
+            message_walk(napi_env env, const napi_webassembly_engine::message_hooks *hooks)
+                : env_(env), ctx_(napi_util__::context(env)), hooks_(hooks) {}
             ~message_walk();
             message_walk(const message_walk &) = delete;
             message_walk &operator=(const message_walk &) = delete;
@@ -113,6 +97,7 @@ namespace quickjs::detail
 
             napi_env env_;
             JSContext *ctx_;
+            const napi_webassembly_engine::message_hooks *hooks_;
             JSClassID object_class_ = 0;
             JSValue array_ = JS_UNDEFINED;
             JSValue array_from_ = JS_UNDEFINED;
@@ -199,7 +184,7 @@ namespace quickjs::detail
             napi_value wrapped = nullptr;
             bool webassembly =
                 napi_util__::wrap_owned(env_, JS_DupValue(ctx_, value), &wrapped) == napi_ok &&
-                napi_webassembly::is_serializable_object(env_, wrapped);
+                hooks_->is_serializable_object(env_, wrapped);
             napi_close_handle_scope(env_, scope);
             if (webassembly)
                 *kind = shape::webassembly;
@@ -364,7 +349,7 @@ namespace quickjs::detail
             napi_value out = nullptr;
             int result = 0;
             if (napi_util__::wrap_owned(env_, JS_DupValue(ctx_, object), &wrapped) == napi_ok)
-                result = napi_webassembly::serialize_object(env_, wrapped, &out);
+                result = hooks_->serialize_object(env_, wrapped, &out);
             if (result > 0)
                 *carrier = JS_DupValue(ctx_, napi_quickjs_value_inner(env_, out));
             napi_close_handle_scope(env_, scope);
@@ -384,7 +369,7 @@ namespace quickjs::detail
             napi_value wrapped = nullptr;
             napi_value out = nullptr;
             bool ok = napi_util__::wrap_owned(env_, JS_DupValue(ctx_, carrier), &wrapped) == napi_ok &&
-                      napi_webassembly::deserialize_object(env_, wrapped, &out) == napi_ok;
+                      hooks_->deserialize_object(env_, wrapped, &out) == napi_ok;
             if (ok)
                 *object = JS_DupValue(ctx_, napi_quickjs_value_inner(env_, out));
             napi_close_handle_scope(env_, scope);
@@ -640,9 +625,10 @@ namespace quickjs::detail
                                                  JSValue *envelope)
     {
         *envelope = JS_UNDEFINED;
-        if (!JS_IsObject(value) || !napi_webassembly::has_serializable_objects(env))
+        const napi_webassembly_engine::message_hooks *hooks = env->webassembly_message_hooks();
+        if (!JS_IsObject(value) || hooks == nullptr || !hooks->has_serializable_objects(env))
             return napi_ok;
-        message_walk walk(env);
+        message_walk walk(env, hooks);
         if (!walk.init() || !walk.read(value) || !walk.build(value, envelope))
             return napi_pending_exception;
         return napi_ok;
@@ -652,7 +638,16 @@ namespace quickjs::detail
                                                    JSValue *value)
     {
         *value = JS_UNDEFINED;
-        message_walk walk(env);
+        const napi_webassembly_engine::message_hooks *hooks = env->webassembly_message_hooks();
+        if (hooks == nullptr)
+        {
+            JS_FreeValue(napi_util__::context(env), envelope);
+            JS_ThrowTypeError(napi_util__::context(env),
+                              "The message holds a WebAssembly object, but this "
+                              "environment has no WebAssembly");
+            return napi_pending_exception;
+        }
+        message_walk walk(env, hooks);
         if (!walk.init())
         {
             JS_FreeValue(napi_util__::context(env), envelope);
@@ -660,5 +655,4 @@ namespace quickjs::detail
         }
         return walk.restore(envelope, value) ? napi_ok : napi_pending_exception;
     }
-#endif // defined(NAPI_WEBASSEMBLY)
 }

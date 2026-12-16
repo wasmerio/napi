@@ -1,12 +1,13 @@
-// What napi's WebAssembly module (lib/src/webassembly) needs from QuickJS,
-// and the engine's answers about remote buffers (lib/src/napi_engine_buffer.h).
+// What the WebAssembly extension (extensions/webassembly) needs from QuickJS
+// (lib/src/napi_webassembly_engine.h), and the engine's answers about remote
+// buffers (lib/src/napi_engine_buffer.h).
 
 #include "internal/napi_env.h"
 #include "internal/napi_shared_array_buffer.h"
 #include "internal/napi_util.h"
 #include "internal/napi_value.h"
 #include "napi_engine_buffer.h"
-#include "webassembly/napi_webassembly.h"
+#include "napi_webassembly_engine.h"
 
 #include <quickjs.h>
 
@@ -35,7 +36,6 @@ bool napi_engine_buffer_write(napi_env env, napi_value buffer, size_t offset,
                                    source, length) == 0;
 }
 
-#if defined(NAPI_WEBASSEMBLY)
 namespace napi_webassembly_engine
 {
     using quickjs::detail::napi_shared_array_buffer__;
@@ -79,7 +79,7 @@ namespace napi_webassembly_engine
 
     napi_status create_remote_shared_buffer(
         napi_env env, void *identity, size_t length,
-        const napi_webassembly::remote_memory_ops *ops,
+        const remote_memory_ops *ops,
         napi_finalize finalize_cb, void *hint, napi_value *result)
     {
         if (!napi_util__::check_env(env) || identity == nullptr ||
@@ -115,10 +115,11 @@ namespace napi_webassembly_engine
         return data;
     }
 
-    bool set_state(napi_env env, void *state, void (*destroy)(void *state))
+    bool set_state(napi_env env, void *state, void (*destroy)(void *state),
+                   const message_hooks *hooks)
     {
-        return napi_util__::check_env(env) &&
-               env->set_webassembly_state(state, destroy);
+        return napi_util__::check_env(env) && hooks != nullptr &&
+               env->set_webassembly_state(state, destroy, hooks);
     }
 
     void *get_state(napi_env env)
@@ -126,5 +127,3 @@ namespace napi_webassembly_engine
         return napi_util__::check_env(env) ? env->webassembly_state() : nullptr;
     }
 }
-
-#endif // defined(NAPI_WEBASSEMBLY)
