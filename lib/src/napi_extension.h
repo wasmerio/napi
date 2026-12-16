@@ -29,24 +29,20 @@ namespace napi_extension
 
     // Static descriptors are process-local keys shared by sender and receiver.
     // Payloads are in-process only. No pointers to per-env state travel with
-    // them. Hooks run in registration order on write and reverse order on read.
+    // them. Providers own graph traversal, aliases and the wire format.
     struct descriptor
     {
         void (*destroy)(void *state);
-        // Leave replacement null to pass through. A snapshot may replace
-        // the input without requiring the extension on the receiving end.
+        // Called for individual wrapped objects. Leave carrier null to
+        // decline. The first hook to supply a carrier owns its decoding.
         napi_status (*serialize)(napi_env env, void *state, napi_value input,
-                                 napi_value *replacement, bool *needs_decode);
-        napi_status (*deserialize)(napi_env env, void *state, napi_value input,
+                                 napi_value *carrier);
+        napi_status (*deserialize)(napi_env env, void *state, napi_value carrier,
                                    napi_value *result);
     };
 
     bool set_state(napi_env env, const descriptor *key, void *state);
     void *get_state(napi_env env, const descriptor *key);
-
-    // Classify without consulting mutable globals, prototypes or toStringTag.
-    enum class container { leaf, object, array, map, set };
-    container classify(napi_env env, napi_value value);
 
     // A SharedArrayBuffer over `data`, which outlives it: `finalize_cb(nullptr,
     // data, hint)` runs once no SharedArrayBuffer over `data`, in any env or

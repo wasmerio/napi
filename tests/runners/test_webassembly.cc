@@ -151,6 +151,54 @@ TEST_F(WebAssemblyTest, GettersAndUncloneableMemory) {
   )JS");
 }
 
+TEST_F(WebAssemblyTest, NativeSnapshotPreservesCyclesAndIgnoresOverrides) {
+  Eval(env, R"JS(
+    const m = mod(), map = new Map(), set = new Set();
+    const obj = {map, set, ['__proto__']: m};
+    map.set(m, set).set(map, obj);
+    set.add(m).add(set).add(map);
+    function fail() { throw Error('overridden collection operation called'); }
+    Map.prototype.set = Map.prototype.entries = Map.prototype.forEach = fail;
+    Set.prototype.add = Set.prototype.values = Set.prototype.forEach = fail;
+    map[Symbol.iterator] = set[Symbol.iterator] = fail;
+    let writes = 0, copy;
+    Object.defineProperty(Array.prototype, 0, {
+      configurable: true, set() { ++writes; }
+    });
+    try { copy = clone(obj); } finally { delete Array.prototype[0]; }
+    check(writes === 0 && copy.map instanceof Map && copy.set instanceof Set,
+          'native collection operations');
+    check(Object.hasOwn(copy, '__proto__') && copy.__proto__ instanceof W.Module,
+          'own data property');
+    check(copy.map.get(copy.__proto__) === copy.set &&
+          copy.map.get(copy.map) === copy, 'map aliases');
+    check(copy.set.has(copy.__proto__) && copy.set.has(copy.set) &&
+          copy.set.has(copy.map), 'set aliases');
+  )JS");
+}
+
+TEST_F(WebAssemblyTest, ReentrantGettersAndThrownExceptions) {
+  Eval(env, R"JS(
+    const m = mod(), sentinel = {};
+    let calls = 0, caught;
+    const obj = {
+      get a() {
+        ++calls;
+        delete this.b;
+        Object.defineProperty(this, 'c', {enumerable:false});
+        return clone(m);
+      },
+      b: memory(), c: memory()
+    };
+    const copy = clone(obj);
+    check(calls === 1 && copy.a instanceof W.Module &&
+          !('b' in copy) && !('c' in copy), 'getter snapshot');
+    try { clone({m, get fail() { throw sentinel; }}); }
+    catch (e) { caught = e; }
+    check(caught === sentinel && clone(m) instanceof W.Module, 'getter exception');
+  )JS");
+}
+
 TEST_F(WebAssemblyTest, OnlyCarriersRequireTheExtensionAtTheReceiver) {
   EnvScope receiver(runtime_.get());
   napi_value plain = nullptr, module = nullptr, out = nullptr;

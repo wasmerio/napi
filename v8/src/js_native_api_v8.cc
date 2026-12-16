@@ -4062,5 +4062,4 @@ napi_status create_remote_shared_buffer(napi_env env, void *identity, size_t,
 void *shared_buffer_data(napi_env, napi_value, size_t *) { return nullptr; }
 bool set_state(napi_env, const descriptor *, void *) { return false; }
 void *get_state(napi_env, const descriptor *) { return nullptr; }
-container classify(napi_env, napi_value) { return container::leaf; }
 }  // namespace napi_extension

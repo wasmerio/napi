@@ -4,7 +4,7 @@
 #include "internal/napi_shared_array_buffer.h"
 #include "internal/napi_util.h"
 #include "internal/napi_value.h"
-#include "napi_extension.h"
+#include "internal/napi_extension_message.h"
 #include "node_api.h"
 
 #include <cstdlib>
@@ -32,7 +32,7 @@ namespace quickjs::detail
         size_t sab_tab_len = 0;
         uint8_t **sab_tab = nullptr;
         uint8_t *bytes = nullptr;
-        std::vector<const napi_extension::descriptor *> decoders;
+        napi_extension_message__::decoder_list decoders;
     };
 
     // Brief: ReadBytesFromArrayBufferLike belongs to the serdes compatibility layer.
@@ -690,25 +690,26 @@ namespace quickjs::detail
         if (!napi_util__::check_env(env) || value == nullptr || payload_out == nullptr)
             return napi_invalid_arg;
         JSContext *ctx = napi_util__::context(env);
-        // Hooks may enter JS and register more extensions. Only process
-        // those present at the start and never retain a vector iterator.
-        std::vector<const napi_extension::descriptor *> decoders;
-        const size_t count = env->extensions().size();
-        for (size_t i = 0; i < count; ++i)
+        napi_extension_message__::decoder_list decoders;
+        // Keep the snapshot alive through dup_data(), then release it even
+        // when the caller uses a long-lived scope.
+        struct snapshot_guard
         {
-            const auto entry = env->extensions()[i];
-            if (!entry.key->serialize)
-                continue;
-            napi_value replacement = nullptr;
-            bool needs_decode = false;
-            napi_status status = entry.key->serialize(env, entry.state, value,
-                                                       &replacement, &needs_decode);
+            napi_env env;
+            napi_value snapshot = nullptr;
+            ~snapshot_guard()
+            {
+                if (snapshot)
+                    env->delete_value_from_current_scope(snapshot);
+            }
+        } guard{env};
+        const auto &messages = env->extension_messages();
+        if (messages.enabled() && JS_IsObject(napi_quickjs_value_inner(env, value)))
+        {
+            napi_status status = messages.encode(env, value, decoders, &guard.snapshot);
             if (status != napi_ok)
                 return status;
-            if (replacement)
-                value = replacement;
-            if (needs_decode)
-                decoders.push_back(entry.key);
+            value = guard.snapshot;
         }
         size_t size = 0;
         JSSABTab sab_tab{};
@@ -785,22 +786,11 @@ namespace quickjs::detail
         napi_status status = napi_util__::wrap_owned(env, value, &output);
         if (status != napi_ok)
             return status;
-        const auto &decoders = serialized->decoders;
-        for (auto it = decoders.rbegin(); it != decoders.rend(); ++it)
+        if (!serialized->decoders.empty())
         {
-            void *state = env->extension_state(*it);
-            if (!state)
-            {
-                status = napi_throw_type_error(env, nullptr, "Missing message extension");
-                return status == napi_ok ? napi_pending_exception : status;
-            }
-            napi_value decoded = nullptr;
-            status = (*it)->deserialize(env, state, output, &decoded);
-            if (status != napi_ok)
-                return status;
-            if (!decoded)
-                return napi_generic_failure;
-            output = decoded;
+            status = env->extension_messages().decode(env, output, serialized->decoders, result_out);
+            env->delete_value_from_current_scope(output);
+            return status;
         }
         *result_out = output;
         return napi_ok;

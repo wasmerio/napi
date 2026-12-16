@@ -25,42 +25,69 @@ struct Hook {
     hook->calls->push_back(-10 * hook->id);
   }
   static napi_status Encode(napi_env env, void* data, napi_value input,
-                            napi_value* output, bool* decode) {
+                            napi_value* output) {
     auto* hook = static_cast<Hook*>(data);
+    void* native = nullptr;
+    if (napi_unwrap(env, input, &native) != napi_ok || native != hook)
+      return napi_ok;
     hook->calls->push_back(hook->id);
-    *decode = true;
-    *output = input;
-    return napi_ok;
+    return napi_create_int32(env, hook->id, output);
   }
   static napi_status Decode(napi_env env, void* data, napi_value input,
                             napi_value* output) {
     auto* hook = static_cast<Hook*>(data);
+    int32_t id = 0;
+    if (napi_get_value_int32(env, input, &id) != napi_ok || id != hook->id)
+      return napi_generic_failure;
     hook->calls->push_back(-hook->id);
-    *output = input;
-    return napi_ok;
+    return napi_create_object(env, output);
   }
 };
 
-TEST_F(ExtensionTest, MultipleDescriptorsRunAndUnwindInOrder) {
+TEST_F(ExtensionTest, DecodeByDescriptorAcrossDifferentRegistrationOrders) {
   static const napi_extension::descriptor first{Hook::Destroy, Hook::Encode,
                                                 Hook::Decode};
   static const napi_extension::descriptor second{Hook::Destroy, Hook::Encode,
                                                  Hook::Decode};
   std::vector<int> calls;
   Hook one{1, &calls}, two{2, &calls};
+  unofficial_napi_message message = nullptr;
   {
     EnvScope s(runtime_.get());
     ASSERT_TRUE(napi_extension::set_state(s.env, &first, &one));
     ASSERT_TRUE(napi_extension::set_state(s.env, &second, &two));
     EXPECT_FALSE(napi_extension::set_state(s.env, &first, &two));
     EXPECT_EQ(napi_extension::get_state(s.env, &first), &one);
-    napi_value input = nullptr, copy = nullptr;
-    ASSERT_EQ(napi_create_object(s.env, &input), napi_ok);
-    ASSERT_EQ(unofficial_napi_structured_clone(s.env, input, nullptr, &copy),
-              napi_ok);
-    EXPECT_EQ(calls, (std::vector<int>{1, 2, -2, -1}));
+    napi_value input = nullptr, a = nullptr, b = nullptr;
+    ASSERT_EQ(napi_create_array(s.env, &input), napi_ok);
+    ASSERT_EQ(napi_create_object(s.env, &a), napi_ok);
+    ASSERT_EQ(napi_create_object(s.env, &b), napi_ok);
+    ASSERT_EQ(napi_wrap(s.env, a, &one, nullptr, nullptr, nullptr), napi_ok);
+    ASSERT_EQ(napi_wrap(s.env, b, &two, nullptr, nullptr, nullptr), napi_ok);
+    ASSERT_EQ(napi_set_element(s.env, input, 0, a), napi_ok);
+    ASSERT_EQ(napi_set_element(s.env, input, 1, b), napi_ok);
+    ASSERT_EQ(napi_set_element(s.env, input, 2, a), napi_ok);
+    ASSERT_EQ(unofficial_napi_message_create(s.env, input, &message), napi_ok);
+    EXPECT_EQ(calls, (std::vector<int>{1, 2}));
   }
-  EXPECT_EQ(calls, (std::vector<int>{1, 2, -2, -1, -20, -10}));
+  EXPECT_EQ(calls, (std::vector<int>{1, 2, -20, -10}));
+
+  calls.clear();
+  Hook other_one{1, &calls}, other_two{2, &calls};
+  {
+    EnvScope s(runtime_.get());
+    ASSERT_TRUE(napi_extension::set_state(s.env, &second, &other_two));
+    ASSERT_TRUE(napi_extension::set_state(s.env, &first, &other_one));
+    napi_value copy = nullptr, a = nullptr, again = nullptr;
+    ASSERT_EQ(unofficial_napi_message_take(s.env, message, &copy), napi_ok);
+    ASSERT_EQ(napi_get_element(s.env, copy, 0, &a), napi_ok);
+    ASSERT_EQ(napi_get_element(s.env, copy, 2, &again), napi_ok);
+    bool same = false;
+    ASSERT_EQ(napi_strict_equals(s.env, a, again, &same), napi_ok);
+    EXPECT_TRUE(same);
+    EXPECT_EQ(calls, (std::vector<int>{-1, -2}));
+  }
+  EXPECT_EQ(calls, (std::vector<int>{-1, -2, -10, -20}));
 }
 
 TEST_F(ExtensionTest, RemoteStorageNeedsLeasesButMetadataStillWorks) {

@@ -269,6 +269,7 @@ void napi_env__::prepare_teardown()
   buffers_.teardown();
   if (context_ != nullptr)
   {
+    extension_messages_.teardown(context_);
     JS_FreeValue(context_, data_view_constructor_);
     for (view_getters__ *getters : {&typed_array_getters_, &data_view_getters_})
     {
@@ -836,14 +837,8 @@ bool napi_env__::register_extension(const napi_extension::descriptor *key, void 
   if (!key || !state || extension_state(key) || !key->destroy ||
       (key->serialize && !key->deserialize))
     return false;
-  if (plain_object_class_ == 0)
-  {
-    JSValue object = JS_NewObject(context());
-    if (JS_IsException(object))
-      return false;
-    plain_object_class_ = JS_GetClassID(object);
-    JS_FreeValue(context(), object);
-  }
+  if (key->serialize && !extension_messages_.initialize(context()))
+    return false;
   // Each hook pops its own entry in LIFO cleanup order. Unregister before
   // destroying state, since destruction may run finalizers.
   const napi_cleanup_hook hook = [](void *arg) {

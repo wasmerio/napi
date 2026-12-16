@@ -10,7 +10,7 @@
 #include "napi_contextify.h"
 #include "napi_deferred.h"
 #include "napi_env_cleanup_hook.h"
-#include "napi_extension.h"
+#include "napi_extension_message.h"
 #include "napi_external_backing_store_hint.h"
 #include "napi_module_wrap.h"
 #include "napi_promises.h"
@@ -204,7 +204,7 @@ struct napi_env__
   bool register_extension(const napi_extension::descriptor *key, void *state);
   void *extension_state(const napi_extension::descriptor *key) const;
   const std::vector<extension_entry> &extensions() const { return extensions_; }
-  JSClassID plain_object_class() const { return plain_object_class_; }
+  const quickjs::detail::napi_extension_message__ &extension_messages() const { return extension_messages_; }
 
   // At release: drops the exception a hook or finalizer left pending.
   void drop_finalizer_exception();
@@ -272,7 +272,7 @@ private:
   unofficial_napi_env_cleanup_callback embedder_cleanup_callback_ = nullptr;
   void *embedder_cleanup_data_ = nullptr;
   std::vector<extension_entry> extensions_;
-  JSClassID plain_object_class_ = 0;
+  quickjs::detail::napi_extension_message__ extension_messages_;
 
   // Hints whose finalizers have yet to run, the most recent first. Declared
   // before the hints' allocator, so it is destroyed after every hint.

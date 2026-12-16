@@ -122,15 +122,4 @@ namespace napi_extension
     {
         return napi_util__::check_env(env) ? env->extension_state(key) : nullptr;
     }
-
-    container classify(napi_env env, napi_value value)
-    {
-        JSValueConst v = napi_quickjs_value_inner(env, value);
-        if (JS_IsArray(v)) return container::array;
-        if (JS_IsMap(v)) return container::map;
-        if (JS_IsSet(v)) return container::set;
-        if (JS_IsObject(v) && JS_GetClassID(v) == env->plain_object_class())
-            return container::object;
-        return container::leaf;
-    }
 }

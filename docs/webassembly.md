@@ -85,20 +85,23 @@ V8 declines registration and keeps its native WebAssembly.
 
 ### Messages
 
-QuickJS invokes registered serializers in order, then writes their result
-with its native serializer. A hook can pass the value through, supply an
-ordinary snapshot, or ask for its decoder to run on receipt. In-process
-messages retain only the static descriptor keys for requested decoders.
-The receiving environment runs those decoders in reverse order. It rejects
-messages requiring an unregistered extension. Ordinary messages can still
-go to an environment without WebAssembly.
+QuickJS's native serializer has no callback for wrapped objects. When a
+serializer is registered, the [QuickJS integration](../quickjs/src/internal/napi_extension_message.cc)
+takes a native snapshot of arrays, objects, Maps and Sets before calling
+`JS_WriteObject2`. This reads indexed getters once, even when a getter
+creates the first Wasm object. The snapshot and message format are private
+to QuickJS. No message script is installed.
 
-The [WebAssembly codec](../extensions/webassembly/src/message.h) owns the
-graph walk and message format. It snapshots arrays, objects, Maps and Sets,
-reading each indexed getter once. A Module or shared Memory becomes a
-placeholder paired with a SharedArrayBuffer carrying its shared handle.
-The receiver rebuilds one object per placeholder, preserving aliases and
-cycles. A non-shared Memory raises `DataCloneError`.
+For each distinct wrapped object, QuickJS asks extensions in registration
+order until one supplies a carrier. The [WebAssembly extension](../extensions/webassembly/src/napi_webassembly.cc)
+shares a Module or shared Memory through a SharedArrayBuffer holding the
+Wasm handle. A non-shared Memory raises `DataCloneError`.
+
+QuickJS pairs each carrier with a placeholder and records its static
+descriptor key in the in-process message. The receiver uses its own
+registration for that key to restore one object per placeholder, preserving
+aliases and cycles. Registration order can differ between environments.
+Only messages carrying an extension's objects require it at the receiver.
 
 ### Memory identity and growth
 
