@@ -13,6 +13,8 @@
 #include "internal/napi_ref_with_finalizer.h"
 #include "internal/napi_setter_callback_info.h"
 #include "internal/unofficial_napi_bridge.h"
+#include "napi_engine_buffer.h"
+#include "napi_extension.h"
 #include "node_api_types.h"
 #include "unofficial_napi_error_utils.h"
 
@@ -4031,3 +4033,33 @@ node_api_create_object_with_properties(napi_env env,
 }
 
 }  // extern "C"
+
+// V8 can address every backing store.
+bool napi_engine_buffer_is_remote(napi_env, napi_value) { return false; }
+bool napi_engine_buffer_read(napi_env, napi_value, size_t, void *, size_t) {
+  return false;
+}
+bool napi_engine_buffer_write(napi_env, napi_value, size_t, const void *,
+                              size_t) {
+  return false;
+}
+
+// V8 currently declines optional provider extensions.
+namespace napi_extension {
+napi_status create_shared_buffer(napi_env env, void *data, size_t,
+                                 napi_finalize finalize_cb, void *hint,
+                                 napi_value *) {
+  if (finalize_cb != nullptr) finalize_cb(env, data, hint);
+  return napi_generic_failure;
+}
+napi_status create_remote_shared_buffer(napi_env env, void *identity, size_t,
+                                        const remote_memory_ops *,
+                                        napi_finalize finalize_cb, void *hint,
+                                        napi_value *) {
+  if (finalize_cb != nullptr) finalize_cb(env, identity, hint);
+  return napi_generic_failure;
+}
+void *shared_buffer_data(napi_env, napi_value, size_t *) { return nullptr; }
+bool set_state(napi_env, const descriptor *, void *) { return false; }
+void *get_state(napi_env, const descriptor *) { return nullptr; }
+}  // namespace napi_extension

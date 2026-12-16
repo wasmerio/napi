@@ -25,8 +25,8 @@ extern "C" napi_status NAPI_CDECL node_api_set_prototype(napi_env env,
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <new>
 #include <mutex>
+#include <new>
 #include <string>
 #include <thread>
 #include <vector>
@@ -183,7 +183,6 @@ namespace
         JS_SetContextOpaque(context, env);
         agent->attach_promise_hook();
         agent->attach_module_hooks();
-
         *result = env;
         return napi_ok;
     }
@@ -825,20 +824,16 @@ extern "C"
     {
         if (!napi_util__::check_env(env) || value == nullptr || result_out == nullptr)
             return napi_invalid_arg;
-        size_t size = 0;
-        uint8_t *bytes = JS_WriteObject(napi_util__::context(env),
-                                        &size,
-                                        napi_quickjs_value_inner(env, value),
-                                        JS_WRITE_OBJ_SAB | JS_WRITE_OBJ_REFERENCE);
-        if (bytes == nullptr)
-            return napi_generic_failure;
-        JSValue cloned = JS_ReadObject(napi_util__::context(env),
-                                       bytes,
-                                       size,
-                                       JS_READ_OBJ_SAB | JS_READ_OBJ_REFERENCE);
-        js_free(napi_util__::context(env), bytes);
-        if (JS_IsException(cloned))
-            return napi_pending_exception;
+        // As a message would be: keep SharedArrayBuffers alive until readback.
+        void *payload = nullptr;
+        napi_status status = napi_serdes__::serialize_value(env, value, &payload);
+        if (status != napi_ok)
+            return status;
+        napi_value cloned_value = nullptr;
+        status = napi_serdes__::deserialize_value(env, payload, &cloned_value);
+        napi_serdes__::release_serialized_value(payload);
+        if (status != napi_ok)
+            return status;
 
         if (transfer_list_or_null != nullptr)
         {
@@ -862,7 +857,8 @@ extern "C"
                 JS_FreeValue(napi_util__::context(env), length_value);
             }
         }
-        return napi_util__::wrap_owned(env, cloned, result_out);
+        *result_out = cloned_value;
+        return napi_ok;
     }
 
     napi_status NAPI_CDECL unofficial_napi_structured_clone(

@@ -180,6 +180,13 @@ function(add_fixture_test target_name)
   )
 endfunction()
 
+if(_napi_test_engine STREQUAL "quickjs")
+  add_fixture_test(${_napi_test_prefix}_test_extension_hooks runners/test_extension_hooks.cc)
+  if(TARGET napi_webassembly)
+    add_fixture_test(${_napi_test_prefix}_test_webassembly runners/test_webassembly.cc LIBRARIES napi_webassembly)
+  endif()
+endif()
+
 if(TARGET napi_temporal)
   add_fixture_test(${_napi_test_prefix}_test_temporal runners/test_temporal.cc LIBRARIES napi_temporal)
   set(NAPI_TEMPORAL_TEST262_ROOT "" CACHE PATH "Optional Test262 checkout for Temporal conformance tests")
