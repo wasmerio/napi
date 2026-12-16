@@ -11,12 +11,17 @@ if(NOT NAPI_WEBASSEMBLY_C_API_TARGET)
 endif()
 
 get_filename_component(_napi_webassembly_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
-add_library(napi_webassembly STATIC src/napi_webassembly.cc)
-target_compile_features(napi_webassembly PRIVATE cxx_std_17)
-target_include_directories(napi_webassembly
+# An enabled provider includes the objects in its own archive. This keeps
+# references from the bindings back to N-API resolvable on single-pass linkers.
+add_library(napi_webassembly_objects OBJECT src/napi_webassembly.cc)
+target_compile_features(napi_webassembly_objects PRIVATE cxx_std_17)
+target_include_directories(napi_webassembly_objects
   PUBLIC "${_napi_webassembly_root}/include"
   PRIVATE "${_napi_webassembly_root}/lib/src")
 # The provider defines napi_* and napi_extension::* in the same
 # link, as it does for any addon linked into the host.
-target_compile_definitions(napi_webassembly PRIVATE NAPI_EXTERN=)
-target_link_libraries(napi_webassembly PUBLIC ${NAPI_WEBASSEMBLY_C_API_TARGET})
+target_compile_definitions(napi_webassembly_objects PRIVATE NAPI_EXTERN=)
+target_link_libraries(napi_webassembly_objects PUBLIC ${NAPI_WEBASSEMBLY_C_API_TARGET})
+
+add_library(napi_webassembly STATIC)
+target_link_libraries(napi_webassembly PUBLIC napi_webassembly_objects)
