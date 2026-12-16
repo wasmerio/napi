@@ -2,9 +2,10 @@
 
 The optional `napi_temporal` archive exposes ECMAScript Temporal to a JavaScript
 realm through Node-API. The same archive works with `napi_v8` and
-`napi_quickjs`. [Boa's temporal_rs](https://github.com/boa-dev/temporal)
-handles the eight value types, calendar arithmetic, parsing, formatting,
-rounding and time zones. It includes a time zone database. `Temporal.Now`
+`napi_quickjs`. C++20 bindings call the generated `temporal_capi` API for
+[Boa's temporal_rs](https://github.com/boa-dev/temporal). The library handles
+all eight value types, calendar arithmetic, parsing, formatting, rounding
+and time zones. It includes a time zone database. `Temporal.Now`
 uses the host clock and local time zone, with UTC as the fallback.
 
 ## Enable the extension
@@ -20,12 +21,16 @@ add_subdirectory(napi)
 target_link_libraries(my_host PRIVATE napi_temporal napi_quickjs)
 ```
 
-For V8, enable `NAPI_BUILD_V8` and link `napi_temporal napi_v8`. The build
-uses Cargo with the separate [Temporal manifest](../extensions/temporal/Cargo.toml) and
-lockfile. The default engine builds leave the extension disabled and require
-no Rust toolchain for it. The archive has no Wasmer dependency. Build the
-extension and its provider from the same checkout so that the native callback
-and realm helpers are available.
+For V8, enable `NAPI_BUILD_V8` and link `napi_temporal napi_v8`. The extension
+requires Cargo and a C++20 compiler with exceptions enabled. Its
+[build script](../extensions/temporal/build.rs) compiles the binding against
+the headers shipped with the locked `temporal_capi` crate and bundles both
+into a single static archive. A direct Cargo build using the
+[Temporal manifest](../extensions/temporal/Cargo.toml) produces the same
+archive. Hosts linking it directly should use the C++ linker. The default
+engine builds leave the extension disabled. The archive has no Wasmer
+dependency. Build the extension and its provider from the same checkout so
+that the native callback and realm helpers are available.
 
 Once the host has created the environment, call the installer on the owner
 thread in an active handle scope. For a second [realm](realms.md), enter
@@ -79,15 +84,20 @@ start.add({ hours: 24 }).hour; // 2
 start.toInstant().epochNanoseconds; // bigint
 ```
 
-The [native bindings](../extensions/temporal/src/bindings.rs) create the
-constructors, methods and accessors. [Rust conversions](../extensions/temporal/src/convert.rs)
-implement argument coercions and property access order. No JavaScript source
-is loaded, compiled or evaluated by the extension.
+The [binding tables](../extensions/temporal/src/bindings.cc) map each
+JavaScript name to a typed C++ callback. The
+[conversion helpers](../extensions/temporal/src/convert.hpp) read observable
+properties in order and populate native fields directly. The
+[methods](../extensions/temporal/src/methods.hpp) pass these fields to
+`temporal_capi`. The small [Rust module](../extensions/temporal/src/lib.rs)
+exposes the system time zone and declares the same two functions for Rust callers.
+The extension loads no JavaScript source.
 
 The provider traces each callback's capture, so a borrowed method keeps
 its namespace alive and unreachable cycles can be collected. Each instance
-owns a Rust value via `napi_wrap`. The bindings check the namespace's native
-type tag before calling `napi_unwrap`. Finalizers release values when the
+owns a native Temporal value via `napi_wrap`. The
+[callback helpers](../extensions/temporal/src/napi.hpp) check the type and
+namespace tag before calling `napi_unwrap`. Finalizers release values when the
 corresponding objects are collected or the environment is released. Copying
 properties or wrapping an instance in a proxy does not transfer its brand.
 

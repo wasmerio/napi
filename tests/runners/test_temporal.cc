@@ -429,6 +429,32 @@ TEST_F(TemporalTest, ParsingAndCoercion) {
   )JS");
 }
 
+TEST_F(TemporalTest, NativeFieldConversions) {
+  RunJS(env, R"JS(
+    for (const type of [T.PlainDateTime, T.ZonedDateTime]) {
+      const fields = { year: 2024, month: 1, hour: 25, timeZone: "UTC" };
+      throws(TypeError, () => type.from(fields, { overflow: "reject" }));
+      fields.day = 1;
+      throws(RangeError, () => type.from(fields, { overflow: "reject" }));
+      eq(type.from(fields).hour, 23);
+    }
+
+    // A nested call during option conversion must leave the outer fields intact.
+    const outer = T.PlainDate.from({ year: 2024, monthCode: "M02", day: 29 }, {
+      get overflow() {
+        eq(T.PlainDate.from({ year: 2023, monthCode: "M03", day: 1 }).month, 3);
+        return "reject";
+      }
+    });
+    eq(outer.toString(), "2024-02-29");
+
+    // These units exceed int64 but remain valid Temporal duration components.
+    const ns = 2 ** 70;
+    eq(T.Duration.from({ nanoseconds: ns }).nanoseconds, ns);
+    eq(new T.Duration(0, 0, 0, 0, 0, 0, 0, 0, 0, -ns).nanoseconds, -ns);
+  )JS");
+}
+
 TEST_F(TemporalTest, RealmAndCollection) {
   RunJS(env, "globalThis.Temporal = 123;");
   napi_handle_scope handles = nullptr;
