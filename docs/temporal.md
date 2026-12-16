@@ -1,6 +1,6 @@
 # Temporal for native N-API hosts
 
-The optional `napi_temporal` archive exposes ECMAScript Temporal to a JavaScript
+The optional `napi_temporal` CMake target exposes ECMAScript Temporal to a JavaScript
 realm through Node-API. The same archive works with `napi_v8` and
 `napi_quickjs`. C++20 bindings call the generated `temporal_capi` API for
 [Boa's temporal_rs](https://github.com/boa-dev/temporal). The library handles
@@ -21,16 +21,24 @@ add_subdirectory(napi)
 target_link_libraries(my_host PRIVATE napi_temporal napi_quickjs)
 ```
 
-For V8, enable `NAPI_BUILD_V8` and link `napi_temporal napi_v8`. The extension
-requires Cargo and a C++20 compiler with exceptions enabled. Its
-[build script](../extensions/temporal/build.rs) compiles the binding against
-the headers shipped with the locked `temporal_capi` crate and bundles both
-into a single static archive. A direct Cargo build using the
-[Temporal manifest](../extensions/temporal/Cargo.toml) produces the same
-archive. Hosts linking it directly should use the C++ linker. The default
-engine builds leave the extension disabled. The archive has no Wasmer
-dependency. Build the extension and its provider from the same checkout so
-that the native callback and realm helpers are available.
+For V8, enable `NAPI_BUILD_V8` and link `napi_temporal napi_v8`. The
+[extension](../extensions/temporal/CMakeLists.txt) is a C++20 library and
+requires exceptions. Build it and its provider from the same NAPI checkout.
+
+By default [CMake](../cmake/TemporalCapi.cmake) downloads the checksum-pinned
+`temporal_capi` 0.2.6 source package. Cargo builds that upstream library
+using its own lockfile and the bindings use its matching C++ headers.
+CMake links the two static libraries transitively. Hosts that previously
+built the standalone Rust crate should use the CMake target. When linking
+manually, use a C++ linker and link `napi_temporal`, `temporal_capi` and
+the provider in that order. The C entry points are unchanged.
+
+To supply a prebuilt dependency, define a `temporal_capi` target before
+adding NAPI. It must provide the C++ headers and the library built with
+`compiled_data` and `temporal_rs/float64_representable_durations`. This
+path skips the download and Cargo entirely. For offline source builds,
+set `FETCHCONTENT_SOURCE_DIR_TEMPORAL_CAPI` to the unpacked crate and
+`CARGO_NET_OFFLINE=true` with the locked dependencies cached.
 
 Once the host has created the environment, call the installer on the owner
 thread in an active handle scope. For a second [realm](realms.md), enter
@@ -89,8 +97,8 @@ JavaScript name to a typed C++ callback. The
 [conversion helpers](../extensions/temporal/src/convert.hpp) read observable
 properties in order and populate native fields directly. The
 [methods](../extensions/temporal/src/methods.hpp) pass these fields to
-`temporal_capi`. The small [Rust module](../extensions/temporal/src/lib.rs)
-exposes the system time zone and declares the same two functions for Rust callers.
+`temporal_capi`. The C++ binding uses the IANA name in `TZ` when set,
+otherwise the system time zone. Unrecognized names fall back to UTC.
 The extension loads no JavaScript source.
 
 The provider traces each callback's capture, so a borrowed method keeps

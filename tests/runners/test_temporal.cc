@@ -1,6 +1,7 @@
 #include "test_env.h"
 #include "napi_temporal.h"
 
+#include <cstdlib>
 #include <string>
 #ifdef NAPI_TEMPORAL_TEST262_ROOT
 #include <filesystem>
@@ -387,6 +388,24 @@ TEST_F(TemporalTest, DurationAndNow) {
     eq(T.Now.plainTimeISO("UTC") instanceof T.PlainTime, true);
   )JS");
 }
+
+#ifndef _WIN32
+TEST_F(TemporalTest, LocalTimeZone) {
+  const char* tz = std::getenv("TZ");
+  const bool had_tz = tz != nullptr;
+  const std::string saved = tz ? tz : "";
+  setenv("TZ", "Asia/Tokyo", 1);
+  RunJS(env, R"JS(
+    eq(T.Now.timeZoneId(), "Asia/Tokyo");
+    eq(T.Now.zonedDateTimeISO().offset, "+09:00");
+    eq(T.Now.zonedDateTimeISO("UTC").timeZoneId, "UTC");
+  )JS");
+  setenv("TZ", "Invalid/Zone", 1);
+  RunJS(env, R"JS(eq(T.Now.timeZoneId(), "UTC");)JS");
+  if (had_tz) setenv("TZ", saved.c_str(), 1);
+  else unsetenv("TZ");
+}
+#endif
 
 TEST_F(TemporalTest, PrivateSlotsAndExceptions) {
   RunJS(env, R"JS(

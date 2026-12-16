@@ -1,9 +1,11 @@
 #include "methods.hpp"
 
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <span>
-
-extern "C" temporal_rs::capi::TimeZone napi_temporal_local_zone();
+#include <stdexcept>
 
 namespace {
 using enum Entry::Role;
@@ -219,7 +221,31 @@ void bind_type(Api api, JS ns, JS state,
     for (auto& e : group) add(e);
 }
 
-TimeZone local_zone() { return TimeZone::FromFFI(napi_temporal_local_zone()); }
+// temporal_capi resolves IANA names but leaves system zone discovery to the host.
+TimeZone local_zone() {
+  std::string name;
+  if (const char* tz = std::getenv("TZ")) {
+    name = *tz == ':' ? tz + 1 : tz;
+  } else {
+#if __cpp_lib_chrono >= 201907L
+    try {
+      name = std::chrono::current_zone()->name();
+    } catch (const std::runtime_error&) {
+      // Fall back to the system files if the C++ time zone database is unavailable.
+    }
+#endif
+#ifndef _WIN32
+    if (name.empty()) {
+      std::error_code ec;
+      name = std::filesystem::read_symlink("/etc/localtime", ec).string();
+      if (ec) std::ifstream("/etc/timezone") >> name;
+    }
+#endif
+  }
+  constexpr std::string_view prefix = "zoneinfo/";
+  if (auto pos = name.rfind(prefix); pos != std::string::npos) name.erase(0, pos + prefix.size());
+  return TimeZone::try_from_identifier_str(name).ok().value_or(TimeZone::utc());
+}
 
 template <class T>
 JS now(const Call& c) {
