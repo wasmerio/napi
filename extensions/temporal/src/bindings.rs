@@ -5,7 +5,7 @@ use crate::{
     Output, Value,
     convert::*,
     dispatch, get, invalid,
-    napi::{Js, Result},
+    napi::{Js, Result, WellKnown},
 };
 use napi_sys::{PropertyAttributes, ValueType as Ty};
 use std::sync::LazyLock;
@@ -213,37 +213,26 @@ pub fn create(global: Js, install: bool) -> Result<Js> {
     if install && (global.is_lazy("Temporal")? || !global.get("Temporal")?.is_undefined()?) {
         return global.undefined();
     }
-    // Capture intrinsics before page code can replace them. Leave class
-    // creation until the first read, including descriptor reads.
     let state = global.record()?;
-    let object = global.get("Object")?;
-    let symbol = global.get("Symbol")?;
-    let weak_map = global.get("WeakMap")?;
-    let proto = weak_map.get("prototype")?;
+    state.init_brand()?;
     state.set("empty", global.record()?)?;
-    state.set("slots", weak_map.construct()?)?;
-    for key in ["get", "set"] {
-        state.set(key, proto.get(key)?)?;
-    }
-    state.set("toPrimitive", symbol.get("toPrimitive")?)?;
-    state.set("tag", symbol.get("toStringTag")?)?;
-    state.set("BigInt", global.get("BigInt")?)?;
-    state.set("define", object.get("defineProperty")?)?;
     if !install {
         return state.namespace();
     }
-    let date = global.get("Date")?.get("prototype")?;
-    state.set("getTime", date.get("getTime")?)?;
+    let date = global.date_prototype()?;
     let add_date =
         !date.is_lazy("toTemporalInstant")? && date.get("toTemporalInstant")?.is_undefined()?;
-    let original = object
-        .get("getOwnPropertyDescriptor")?
-        .call(object, &[global, global.utf8("Temporal")?])?;
     let init = state.function(&INITIALIZE)?;
-    global.lazy("Temporal", init)?;
-    if add_date && let Err(error) = date.lazy("toTemporalInstant", init) {
-        global.restore("Temporal", original, state.get("define")?)?;
-        return Err(error);
+    if add_date {
+        let key = global.utf8("Temporal")?;
+        let original = global.descriptor(key)?;
+        global.lazy("Temporal", init)?;
+        if let Err(error) = date.lazy("toTemporalInstant", init) {
+            global.restore(key, original)?;
+            return Err(error);
+        }
+    } else {
+        global.lazy("Temporal", init)?;
     }
     global.undefined()
 }
@@ -251,7 +240,7 @@ pub fn create(global: Js, install: bool) -> Result<Js> {
 impl Js {
     fn tag(self, object: Js, name: &str) -> Result<()> {
         object.define(
-            self.get("tag")?,
+            self.well_known(WellKnown::ToStringTag)?,
             self.utf8(name)?,
             PropertyAttributes::configurable,
         )
@@ -266,7 +255,7 @@ impl Js {
         let now = self.plain()?;
         self.tag(now, "Temporal.Now")?;
         ns.property("Now", now)?;
-        let define = self.get("define")?;
+        let undefined = self.undefined()?;
         for entry in BINDINGS.iter() {
             let func = self.function(entry)?;
             let kind = entry.kind;
@@ -281,15 +270,12 @@ impl Js {
                 }
                 Static => ns.get(kind)?.property(name, func)?,
                 Method => self.get(kind)?.property(name, func)?,
-                Getter => {
-                    let desc = self.record()?;
-                    desc.set("get", func)?;
-                    desc.set("configurable", self.boolean(true)?)?;
-                    define.call(
-                        self.undefined()?,
-                        &[self.get(kind)?, self.utf8(name)?, desc],
-                    )?;
-                }
+                Getter => self.get(kind)?.accessor(
+                    self.utf8(name)?,
+                    func,
+                    undefined,
+                    PropertyAttributes::configurable,
+                )?,
                 _ => unreachable!(),
             }
         }
@@ -333,9 +319,11 @@ impl Binding {
                 };
             }
             Date => {
-                let millis = state.get("getTime")?.call(this, &[])?;
+                let millis = this.date_millis()?;
                 state.namespace()?;
-                return state.milliseconds(millis);
+                return state.wrap(Output::Object(Value::Inst(
+                    Instant::from_epoch_milliseconds(millis as i64)?,
+                )));
             }
             Constructor => {
                 state.store(this, state.positional(kind, &args)?)?;

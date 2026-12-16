@@ -17,10 +17,6 @@ public:
   static void *get_value(JSValueConst value);
   // The env that created the external.
   static napi_env get_env(JSValueConst value);
-  static napi_external_backing_store_hint__ *get_wrap_record(JSContext *ctx, JSValueConst object);
-
-  static const char *type_tag_property();
-  static const char *wrap_property();
   static const char *finalizer_property();
 
   static void *realloc_external_array_buffer_data(JSRuntime *rt, void *opaque, void *ptr, size_t size);

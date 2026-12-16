@@ -1,10 +1,9 @@
 //! The only engine boundary. No persistent napi_values or environment globals.
 use crate::{Output, Value, bindings};
 use napi_sys::*;
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_void};
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicU64, Ordering};
 use temporal_rs::{TemporalError, error::ErrorKind};
 
 #[derive(Debug)]
@@ -136,8 +135,27 @@ impl Js {
             )
         })
     }
-    pub fn construct(self) -> Result<Js> {
-        self.out(|out| unsafe { napi_new_instance(self.env, self.raw, 0, null(), out) })
+    pub fn date_prototype(self) -> Result<Js> {
+        let date = self.out(|out| unsafe { napi_create_date(self.env, 0.0, out) })?;
+        self.out(|out| unsafe { napi_get_prototype(self.env, date.raw, out) })
+    }
+    pub fn date_millis(self) -> Result<f64> {
+        let mut ms = 0.0;
+        let status = unsafe { napi_get_date_value(self.env, self.raw, &mut ms) };
+        if status == Status::napi_date_expected {
+            return Err(crate::invalid().into());
+        }
+        check(status)?;
+        if !ms.is_finite() {
+            return Err(TemporalError::range().into());
+        }
+        Ok(ms)
+    }
+    pub fn well_known(self, symbol: WellKnown) -> Result<Js> {
+        self.out(|out| unsafe { unofficial_napi_get_well_known_symbol(self.env, symbol, out) })
+    }
+    pub fn primitive_to_bigint(self) -> Result<Js> {
+        self.out(|out| unsafe { unofficial_napi_primitive_to_bigint(self.env, self.raw, out) })
     }
     pub fn undefined(self) -> Result<Js> {
         self.out(|out| unsafe { napi_get_undefined(self.env, out) })
@@ -168,9 +186,6 @@ impl Js {
     pub fn num(self, n: f64) -> Result<Js> {
         self.out(|out| unsafe { napi_create_double(self.env, n, out) })
     }
-    pub fn boolean(self, b: bool) -> Result<Js> {
-        self.out(|out| unsafe { napi_get_boolean(self.env, b, out) })
-    }
     pub fn to_number(self) -> Result<f64> {
         self.out(|out| unsafe { napi_coerce_to_number(self.env, self.raw, out) })?
             .number()
@@ -194,15 +209,30 @@ impl Js {
     pub fn property(self, key: &str, value: Js) -> Result<()> {
         self.define(self.utf8(key)?, value, DATA)
     }
-    pub fn restore(self, name: &str, descriptor: Js, define: Js) -> Result<()> {
-        let key = self.utf8(name)?;
-        if descriptor.is_undefined()? {
-            check(unsafe { napi_delete_property(self.env, self.raw, key.raw, null_mut()) })
+    pub fn descriptor(self, key: Js) -> Result<Descriptor> {
+        let mut out = Descriptor::default();
+        check(unsafe {
+            unofficial_napi_get_own_descriptor(self.env, self.raw, key.raw, &mut out)
+        })?;
+        Ok(out)
+    }
+    pub fn accessor(self, key: Js, getter: Js, setter: Js, attributes: i32) -> Result<()> {
+        check(unsafe {
+            unofficial_napi_define_accessor(
+                self.env, self.raw, key.raw, getter.raw, setter.raw, attributes,
+            )
+        })
+    }
+    pub fn restore(self, key: Js, desc: Descriptor) -> Result<()> {
+        let js = |raw| Js { env: self.env, raw };
+        if !desc.value.is_null() {
+            self.define(key, js(desc.value), desc.attributes)
+        } else if !desc.getter.is_null() {
+            self.accessor(key, js(desc.getter), js(desc.setter), desc.attributes)
         } else {
-            define.call(self, &[self, key, descriptor]).map(|_| ())
+            check(unsafe { napi_delete_property(self.env, self.raw, key.raw, null_mut()) })
         }
     }
-
     pub fn is_lazy(self, key: &str) -> Result<bool> {
         let mut result = false;
         let name = self.utf8(key)?;
@@ -281,7 +311,60 @@ struct Capture {
     value: napi_value,
 }
 
+#[repr(C)]
+pub enum WellKnown {
+    ToPrimitive,
+    ToStringTag,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Descriptor {
+    value: napi_value,
+    getter: napi_value,
+    setter: napi_value,
+    attributes: i32,
+}
+
+#[repr(C)]
+struct TypeTag {
+    lower: u64,
+    upper: u64,
+}
+
 unsafe extern "C" {
+    // napi-sys 2.4 does not declare the Node-API v8 type tag functions.
+    fn napi_type_tag_object(env: napi_env, object: napi_value, tag: *const TypeTag) -> napi_status;
+    fn napi_check_object_type_tag(
+        env: napi_env,
+        object: napi_value,
+        tag: *const TypeTag,
+        result: *mut bool,
+    ) -> napi_status;
+    fn unofficial_napi_get_well_known_symbol(
+        env: napi_env,
+        symbol: WellKnown,
+        out: *mut napi_value,
+    ) -> napi_status;
+    fn unofficial_napi_primitive_to_bigint(
+        env: napi_env,
+        value: napi_value,
+        out: *mut napi_value,
+    ) -> napi_status;
+    fn unofficial_napi_get_own_descriptor(
+        env: napi_env,
+        object: napi_value,
+        key: napi_value,
+        out: *mut Descriptor,
+    ) -> napi_status;
+    fn unofficial_napi_define_accessor(
+        env: napi_env,
+        object: napi_value,
+        key: napi_value,
+        getter: napi_value,
+        setter: napi_value,
+        attributes: i32,
+    ) -> napi_status;
     fn node_api_create_object_with_properties(
         env: napi_env,
         proto: napi_value,
@@ -316,63 +399,72 @@ unsafe extern "C" {
     ) -> napi_status;
 }
 
-// Never dereference an external supplied through a JS call. Externals are
-// opaque, non-reused IDs. An instance-data finalizer may still call JS after
-// the provider finalized the corresponding value. No N-API handles are kept.
-#[derive(Default)]
-struct Slots {
-    last: usize,
-    values: HashMap<usize, Value>,
-}
+// Each factory has its own brand. Store only the unique serial number
+// (an exact JS integer) on the private callback state. There is no registry
+// of instances and no permanent handle to a realm.
+static NEXT_BRAND: AtomicU64 = AtomicU64::new(1);
 
-thread_local! {
-    static SLOTS: RefCell<Slots> = RefCell::default();
-}
-
-unsafe extern "C" fn finalize(_: napi_env, id: *mut c_void, _: *mut c_void) {
-    let _ = SLOTS.try_with(|slots| {
-        let mut slots = slots.borrow_mut();
-        slots.values.remove(&id.addr());
-        if slots.values.is_empty() && slots.values.capacity() > 512 {
-            slots.values.shrink_to_fit();
-        }
-    });
+unsafe extern "C" fn finalize(_: napi_env, ptr: *mut c_void, _: *mut c_void) {
+    // The provider clears the wrap before invoking its finalizer exactly once.
+    unsafe { drop(Box::from_raw(ptr.cast::<Value>())) };
 }
 
 impl Js {
+    pub fn init_brand(self) -> Result<()> {
+        let serial = NEXT_BRAND
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+                (id < 1 << 53).then_some(id + 1)
+            })
+            .map_err(|_| crate::invalid())?;
+        self.set("brand", self.num(serial as f64)?)
+    }
+    fn brand(self) -> Result<TypeTag> {
+        Ok(TypeTag {
+            lower: self.get("brand")?.number()? as u64,
+            upper: 0xef31_745a_db2c_d871,
+        })
+    }
     pub fn store(self, object: Js, value: Value) -> Result<()> {
-        let id = SLOTS.with_borrow_mut(|slots| {
-            slots.last = slots.last.checked_add(1).ok_or_else(crate::invalid)?;
-            Ok::<_, Error>(slots.last)
-        })?;
-        let handle = self.out(|out| unsafe {
-            napi_create_external(
+        let brand = self.brand()?;
+        check(unsafe { napi_type_tag_object(self.env, object.raw, &brand) })?;
+        let ptr = Box::into_raw(Box::new(value));
+        let status = unsafe {
+            napi_wrap(
                 self.env,
-                std::ptr::without_provenance_mut(id),
+                object.raw,
+                ptr.cast(),
                 Some(finalize),
                 null_mut(),
-                out,
+                null_mut(),
             )
-        })?;
-        SLOTS.with_borrow_mut(|slots| slots.values.insert(id, value));
-        self.get("set")?
-            .call(self.get("slots")?, &[object, handle])?;
-        Ok(())
+        };
+        if status != Status::napi_ok {
+            // No finalizer was registered. The box still belongs to us.
+            unsafe { drop(Box::from_raw(ptr)) };
+        }
+        check(status)
     }
     pub fn slot(self, object: Js) -> Result<Option<Value>> {
         if !object.object()? {
             return Ok(None);
         }
-        let handle = self.get("get")?.call(self.get("slots")?, &[object])?;
-        if handle.is_undefined()? {
+        let mut matches = false;
+        let brand = self.brand()?;
+        check(unsafe { napi_check_object_type_tag(self.env, object.raw, &brand, &mut matches) })?;
+        if !matches {
             return Ok(None);
         }
-        let mut id = null_mut();
-        check(unsafe { napi_get_value_external(self.env, handle.raw, &mut id) })?;
-        let value = SLOTS.with_borrow(|slots| slots.values.get(&id.addr()).cloned());
-        Ok(Some(value.ok_or_else(|| {
-            TemporalError::r#type().with_message("Temporal value has been released")
-        })?))
+        let mut ptr = null_mut();
+        let status = unsafe { napi_unwrap(self.env, object.raw, &mut ptr) };
+        if status == Status::napi_invalid_arg || (status == Status::napi_ok && ptr.is_null()) {
+            return Err(TemporalError::r#type()
+                .with_message("Temporal value has been released")
+                .into());
+        }
+        check(status)?;
+        // Only store() wraps instances bearing this namespace's native tag.
+        // Clone before any JavaScript can run or release the original.
+        Ok(Some(unsafe { (&*ptr.cast::<Value>()).clone() }))
     }
 }
 

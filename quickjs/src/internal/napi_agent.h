@@ -11,6 +11,8 @@
 #include <vector>
 #include <quickjs.h>
 
+struct napi_external_backing_store_hint__;
+
 // State of one QuickJS runtime, shared by every env made on it: handle
 // scopes, the pending exception, runtime-wide engine hooks and async context
 // frames. An env's realm (its JSContext) lives on the env.
@@ -26,6 +28,20 @@ struct napi_agent__
 
   // Allocated on first use. QuickJS class IDs belong to the runtime.
   JSClassID captured_function_class = JS_INVALID_CLASS_ID;
+
+  // Object identity is stable until QuickJS clears its native weak links.
+  // Never read a property or overwrite a host class's opaque data for N-API
+  // metadata. A proxy is a different object from its target.
+  struct object_metadata
+  {
+    napi_agent__ *agent = nullptr;
+    void *identity = nullptr;
+    JSNativeWeakRefLink link{};
+    napi_external_backing_store_hint__ *wrap = nullptr;
+    napi_type_tag tag{};
+    bool tagged = false;
+  };
+  object_metadata *metadata(JSContext *ctx, JSValueConst object, bool create);
 
   napi_env principal_env() const;
   void set_principal_env(napi_env env);
@@ -110,6 +126,9 @@ private:
 
   void replace_stored_value(JSValue *target, JSValueConst value);
 
+  static void metadata_collected(JSRuntime *rt, void *opaque);
+  // Node addresses (including the native weak links) survive rehashing.
+  std::unordered_map<void *, object_metadata> metadata_;
   JSRuntime *runtime_ = nullptr;
   napi_env principal_env_ = nullptr;
 

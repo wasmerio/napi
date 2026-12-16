@@ -29,8 +29,10 @@ and realm helpers are available.
 
 Once the host has created the environment, call the installer on the owner
 thread in an active handle scope. For a second [realm](realms.md), enter
-that realm and repeat the call. Install before running application code so
-the bindings capture the realm's original intrinsics.
+that realm and repeat the call. Installation only uses the global object
+to inspect and define `Temporal`. The provider gets the Date prototype from
+a native Date instance. Neither entry point looks up `WeakMap`, `Object`,
+`Date`, `Symbol` or `BigInt` on the realm's global.
 
 ```c
 #include "napi_temporal.h"
@@ -83,12 +85,18 @@ implement argument coercions and property access order. No JavaScript source
 is loaded, compiled or evaluated by the extension.
 
 The provider traces each callback's capture, so a borrowed method keeps
-its namespace alive and unreachable cycles can be collected. Each namespace
-has a private WeakMap from instances to opaque external handles. Those handles
-identify Rust values on the owner thread. Finalizers release the values when
-the corresponding objects are collected or the environment is released.
-Copying an object's properties or wrapping it in a proxy does not transfer
-its Temporal brand.
+its namespace alive and unreachable cycles can be collected. Each instance
+owns a Rust value via `napi_wrap`. The bindings check the namespace's native
+type tag before calling `napi_unwrap`. Finalizers release values when the
+corresponding objects are collected or the environment is released. Copying
+properties or wrapping an instance in a proxy does not transfer its brand.
+
+V8 stores wraps and tags in private properties. QuickJS stores them by
+object identity and removes them with native weak-reference callbacks.
+QuickJS retains the original `Date.prototype.getTime` method and each realm's
+native BigInt conversion function. Its public C API lacks a Date value reader
+and an arbitrary-precision BigInt parser. BigInt creation from words does not
+evaluate generated JavaScript.
 
 The extension covers the core ECMAScript API. `toLocaleString()` uses the
 standard fallback string representation. The extension does not patch

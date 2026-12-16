@@ -10,7 +10,7 @@ EXTERN_C_START
 NAPI_EXTERN napi_status NAPI_CDECL napi_temporal_create(napi_env env, napi_value* result);
 
 // Install lazy Temporal and Date.prototype.toTemporalInstant properties in
-// the current realm. Call before application code replaces its intrinsics.
+// the current realm. Neither property requires a JavaScript bootstrap.
 // A realm with an existing, defined Temporal is left untouched.
 NAPI_EXTERN napi_status NAPI_CDECL napi_temporal_install(napi_env env);
 

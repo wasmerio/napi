@@ -1,6 +1,7 @@
 #include "internal/napi_agent.h"
 
 #include "internal/napi_env.h"
+#include "internal/napi_external_backing_store_hint.h"
 #include "internal/napi_module_wrap.h"
 #include "internal/napi_promises.h"
 #include "internal/napi_util.h"
@@ -301,8 +302,49 @@ void napi_agent__::release_context_frame(JSValueConst promise)
   }
 }
 
+napi_agent__::object_metadata *napi_agent__::metadata(JSContext *ctx, JSValueConst object,
+                                                     bool create)
+{
+  void *key = js_identity(object);
+  if (!key) return nullptr;
+  auto it = metadata_.find(key);
+  if (it != metadata_.end()) return &it->second;
+  if (!create) return nullptr;
+
+  auto &entry = metadata_.try_emplace(key).first->second;
+  entry.agent = this;
+  entry.identity = key;
+  if (JS_AddNativeWeakRefLink(ctx, object, &entry.link, metadata_collected, &entry) < 0)
+  {
+    metadata_.erase(key);
+    return nullptr;
+  }
+  return &entry;
+}
+
+void napi_agent__::metadata_collected(JSRuntime *rt, void *opaque)
+{
+  auto *entry = static_cast<object_metadata *>(opaque);
+  // The callback may reenter N-API. Remove the identity before running it.
+  auto *wrap = entry->wrap;
+  auto *key = entry->identity;
+  entry->agent->metadata_.erase(key);
+  if (wrap)
+  {
+    wrap->invoke_finalizer();
+    napi_external_backing_store_hint__::destroy_with_runtime(rt, wrap);
+  }
+}
+
 void napi_agent__::clear_values()
 {
+  // Finalizers have already run. An attached runtime can outlive the agent.
+  for (auto &[key, entry] : metadata_)
+  {
+    JS_DeleteNativeWeakRefLink(runtime_, &entry.link);
+    napi_external_backing_store_hint__::destroy(entry.wrap);
+  }
+  metadata_.clear();
   clear_pending_exception();
 
   JS_FreeValueRT(runtime_, continuation_preserved_embedder_data_);

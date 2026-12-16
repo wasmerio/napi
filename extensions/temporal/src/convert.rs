@@ -2,7 +2,7 @@
 //! order, then pass only normalized null-prototype records to temporal_rs.
 use crate::{
     Output, Value, create, dispatch, get, invalid,
-    napi::{Js, Result},
+    napi::{Js, Result, WellKnown},
 };
 use napi_sys::ValueType as Ty;
 use temporal_rs::TemporalError;
@@ -173,7 +173,7 @@ impl Js {
         if !value.object()? {
             return Ok(value);
         }
-        let exotic = value.symbol(self.get("toPrimitive")?)?;
+        let exotic = value.symbol(self.well_known(WellKnown::ToPrimitive)?)?;
         if !matches!(exotic.ty()?, Ty::napi_null | Ty::napi_undefined) {
             if exotic.ty()? != Ty::napi_function {
                 return Err(invalid().into());
@@ -200,11 +200,7 @@ impl Js {
         Err(invalid().into())
     }
     fn bigint(self, v: Js) -> Result<Js> {
-        let v = self.to_primitive(v, "number")?;
-        if v.ty()? == Ty::napi_number {
-            return Err(invalid().into());
-        }
-        self.get("BigInt")?.call(self.undefined()?, &[v])
+        self.to_primitive(v, "number")?.primitive_to_bigint()
     }
     pub fn zone_name(self, v: Js) -> Result<Js> {
         if let Some(value @ Value::Zoned(_)) = self.slot(v)? {

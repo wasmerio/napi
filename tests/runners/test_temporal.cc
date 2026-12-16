@@ -99,6 +99,85 @@ TEST_F(TemporalTest, InstallationFailurePreservesRealmAndException) {
   RunJS(env, "eq('Temporal' in globalThis, false);");
 }
 
+TEST_F(TemporalTest, InstallationIgnoresReplacedGlobals) {
+  RunJS(env, R"JS(
+    delete globalThis.Temporal;
+    delete Date.prototype.toTemporalInstant;
+    const define = Object.defineProperty;
+    const original = Object.getOwnPropertyDescriptor;
+    const saved = [];
+    const fail = () => { throw Error("unexpected builtin lookup"); };
+    function poison(target, key) {
+      const desc = original(target, key);
+      saved.push(() => define(target, key, desc));
+      define(target, key, {get: fail, configurable: true});
+    }
+    const date = new Date(123);
+    const primitive = Symbol.toPrimitive;
+    globalThis.exercise = (ns) => {
+      const d = date.toTemporalInstant();
+      const nanos = new ns.Instant({ [primitive]() { return "-123456789012345678901"; } });
+      if (d.epochMilliseconds !== 123 || nanos.epochNanoseconds !== -123456789012345678901n)
+        throw Error("incorrect conversion");
+      if (ns.PlainDate.from("2000-02-29").year !== 2000) throw Error("incorrect date");
+    };
+    globalThis.restore = () => { for (const undo of saved) undo(); };
+    poison(Date.prototype, "getTime");
+    poison(Date.prototype, "valueOf");
+    poison(Object, "defineProperty");
+    poison(Object, "getOwnPropertyDescriptor");
+    for (const key of ["WeakMap", "Date", "Object", "Symbol", "BigInt"]) poison(globalThis, key);
+  )JS");
+  ASSERT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  napi_value global, ns;
+  ASSERT_EQ(napi_get_global(env, &global), napi_ok);
+  ASSERT_EQ(napi_temporal_create(env, &ns), napi_ok) << Exception(env);
+  ASSERT_EQ(napi_set_named_property(env, global, "other", ns), napi_ok);
+  RunJS(env, R"JS(
+    try {
+      exercise(Temporal);
+      exercise(other);
+    } finally {
+      restore();
+    }
+    throws(TypeError, () => new Temporal.Instant({valueOf() { return 1; }}));
+    throws(TypeError, () => Date.prototype.toTemporalInstant.call({}));
+    throws(RangeError, () => new Date(NaN).toTemporalInstant());
+  )JS");
+}
+
+TEST_F(TemporalTest, FailedInstallationRestoresOwnDescriptor) {
+  RunJS(env, R"JS(
+    delete globalThis.Temporal;
+    delete Date.prototype.toTemporalInstant;
+    Object.freeze(Date.prototype);
+    globalThis.read = () => undefined;
+    globalThis.write = () => {};
+    Object.defineProperty(globalThis, "Temporal",
+      {get: read, set: write, enumerable: true, configurable: true});
+  )JS");
+  ASSERT_EQ(napi_temporal_install(env), napi_pending_exception);
+  EXPECT_NE(Exception(env).find("TypeError"), std::string::npos);
+  RunJS(env, R"JS(
+    const d = Object.getOwnPropertyDescriptor(globalThis, "Temporal");
+    eq(d.get, read);
+    eq(d.set, write);
+    eq(d.enumerable, true);
+    eq(d.configurable, true);
+    Object.defineProperty(globalThis, "Temporal",
+      {value: undefined, writable: false, configurable: true, enumerable: true});
+  )JS");
+  ASSERT_EQ(napi_temporal_install(env), napi_pending_exception);
+  EXPECT_NE(Exception(env).find("TypeError"), std::string::npos);
+  RunJS(env, R"JS(
+    const d = Object.getOwnPropertyDescriptor(globalThis, "Temporal");
+    eq(d.value, undefined);
+    eq(d.writable, false);
+    eq(d.enumerable, true);
+    eq(d.configurable, true);
+  )JS");
+}
+
 TEST_F(TemporalTest, NativeFunctionsAndLazyInstallation) {
   RunJS(env, "delete globalThis.Temporal; delete Date.prototype.toTemporalInstant;");
   ASSERT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
@@ -363,6 +442,10 @@ TEST_F(TemporalTest, RealmAndCollection) {
   RunJS(env, R"JS(
     eq(typeof globalThis.T, "undefined");
     eq(Object.getPrototypeOf(Temporal), Object.prototype);
+    throws(SyntaxError, () => new Temporal.Instant("invalid"));
+    throws(TypeError, () => new Temporal.Instant(null));
+    throws(TypeError, () => new Temporal.Instant(4));
+    eq(new Temporal.Instant(true).epochNanoseconds, 1n);
     globalThis.keep = Temporal.PlainDate.from("2020-02-29");
     for (let i = 0; i < 500; ++i) keep.add({days: i});
     eq(new Date(0).toTemporalInstant() instanceof Temporal.Instant, true);

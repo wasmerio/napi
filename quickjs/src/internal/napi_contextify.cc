@@ -419,6 +419,15 @@ namespace quickjs::detail
         JSValueConst key = raw->key();
         bool linked = false;
         JSValue anchor = JS_NewCFunction(child_ctx, contextify_anchor, "contextify", 0);
+        // Keep the native BigInt conversion function in its own realm.
+        // The collector can see this edge, so it does not root the context.
+        if (!JS_IsException(anchor) &&
+            JS_DefinePropertyValueStr(child_ctx, anchor, "BigInt",
+                                      napi_env__::capture_bigint(child_ctx), 0) < 0)
+        {
+            JS_FreeValue(child_ctx, anchor);
+            anchor = JS_EXCEPTION;
+        }
         if (!JS_IsException(anchor))
         {
             int stored = JS_DefinePropertyValue(ctx_, key, context_link_atom_,
