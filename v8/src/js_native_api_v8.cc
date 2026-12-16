@@ -15,6 +15,9 @@
 #include "internal/unofficial_napi_bridge.h"
 #include "napi_engine_buffer.h"
 #include "napi_extension.h"
+#ifdef NAPI_INSTALL_TEMPORAL
+#include "napi_temporal.h"
+#endif
 #include "node_api_types.h"
 #include "unofficial_napi_error_utils.h"
 
@@ -1241,6 +1244,20 @@ napi_env__::~napi_env__() {
   ReleaseDrainToken(nullptr, drain_token);
   drain_token = nullptr;
   NAPI_V8_LIFETIME_DUMP(this, "napi_env__ teardown end");
+}
+
+napi_status napi_env__::InstallRealmExtensions(unofficial_napi_realm__* realm) {
+#ifdef NAPI_INSTALL_TEMPORAL
+  // N-API resolves intrinsics through the realm frame. V8 allocates in the
+  // entered context. Keep both in sync even when creating a nested realm.
+  v8::HandleScope handles(isolate);
+  napi_realm_frame_scope__ frame(this, realm);
+  v8::Context::Scope entered(context());
+  return napi_temporal_install(this);
+#else
+  (void)realm;
+  return napi_ok;
+#endif
 }
 
 v8::Local<v8::Context> napi_env__::context() const {

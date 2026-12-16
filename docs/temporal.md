@@ -10,7 +10,16 @@ uses the host clock and local time zone, with UTC as the fallback.
 
 ## Enable the extension
 
-Set `NAPI_BUILD_TEMPORAL=ON` when configuring the repository with CMake.
+Set `NAPI_INSTALL_TEMPORAL=ON` in CMake to build the extension and have
+V8 or QuickJS install it in the initial realm and each new realm before
+application scripts run. This includes the initial realm of each worker.
+Link the provider as usual. The option defaults to off.
+
+Native `wasmer-napi` builds can opt in by setting `NAPI_TEMPORAL_DIR` to
+the directory containing the `napi_temporal` and `temporal_capi` static
+archives built from this checkout. The Wasm guest ABI stays the same.
+
+For explicit installation, set only `NAPI_BUILD_TEMPORAL=ON` in CMake.
 Link the extension before the provider. For example, a QuickJS host can use
 
 ```cmake
@@ -40,7 +49,7 @@ path skips the download and Cargo entirely. For offline source builds,
 set `FETCHCONTENT_SOURCE_DIR_TEMPORAL_CAPI` to the unpacked crate and
 `CARGO_NET_OFFLINE=true` with the locked dependencies cached.
 
-Once the host has created the environment, call the installer on the owner
+For explicit installation, call the installer on the owner
 thread in an active handle scope. For a second [realm](realms.md), enter
 that realm and repeat the call. Installation only uses the global object
 to inspect and define `Temporal`. The provider gets the Date prototype from

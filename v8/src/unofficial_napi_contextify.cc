@@ -2022,14 +2022,20 @@ napi_status NAPI_CDECL unofficial_napi_create_realm(
   realm->allow_code_gen_strings = options.allow_code_gen_strings;
   realm->allow_code_gen_wasm = options.allow_code_gen_wasm;
   context->AllowCodeGenerationFromStrings(options.allow_code_gen_strings);
+  realm->context.Reset(isolate, context);
+  realm->context.SetWeak();
+  // Install on the fresh global before restoring the sandbox's own properties.
+  napi_status status = env->InstallRealmExtensions(realm.get());
+  if (status != napi_ok) {
+    context->DetachGlobal();
+    return status;
+  }
   // The realm slot can be beyond the context's initial embedder data.
   UNOFFICIAL_NAPI_SUPPRESS_DEPRECATED_BEGIN
   context->SetAlignedPointerInEmbedderData(
       kRealmContextSlot, realm.get(), v8::kEmbedderDataTypeTagDefault);
   UNOFFICIAL_NAPI_SUPPRESS_DEPRECATED_END
   NapiV8ApplyPromiseHooksToContext(env, context);
-  realm->context.Reset(isolate, context);
-  realm->context.SetWeak();
   unofficial_napi_realm handle = realm.get();
   env->realms.push_back(std::move(realm));
 

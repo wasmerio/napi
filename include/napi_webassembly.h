@@ -5,7 +5,7 @@
 
 EXTERN_C_START
 
-// Create the WebAssembly namespace of `env` without changing globals, or
+// Create the current realm's WebAssembly namespace without exposing it, or
 // return it if it exists. The returned handle belongs to the caller's current
 // handle scope. Fails with napi_generic_failure on a provider whose engine has
 // its own WebAssembly (V8).

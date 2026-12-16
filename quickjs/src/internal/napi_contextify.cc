@@ -454,7 +454,10 @@ namespace quickjs::detail
                                                    context_record::key_collected, raw) >= 0;
         // The current scope holds the key, and so the realm, before this
         // function lets go of the context.
-        if (!linked || (raw->has_sandbox() && collect_global_baseline(raw) != napi_ok) ||
+        // Extensions are realm intrinsics, so include them in the baseline
+        // before any sandbox properties are synchronized.
+        if (!linked || env_->install_realm_extensions(child_ctx, raw->anchor) != napi_ok ||
+            (raw->has_sandbox() && collect_global_baseline(raw) != napi_ok) ||
             napi_util__::wrap_dup(env_, key, key_out) != napi_ok)
         {
             if (JS_HasException(child_ctx))

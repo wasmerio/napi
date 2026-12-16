@@ -38,7 +38,9 @@ class WebAssemblyTest : public FixtureTestBase {
   napi_env env = scope.env;
 
   void SetUp() override {
+#ifndef NAPI_INSTALL_WEBASSEMBLY
     ASSERT_EQ(napi_webassembly_install(env), napi_ok);
+#endif
     napi_value clone = nullptr, global = nullptr;
     ASSERT_EQ(napi_get_global(env, &global), napi_ok);
     ASSERT_EQ(napi_create_function(env, "clone", NAPI_AUTO_LENGTH, Clone,
@@ -58,6 +60,56 @@ class WebAssemblyTest : public FixtureTestBase {
     )JS");
   }
 };
+
+TEST_F(WebAssemblyTest, NamespaceAndConstructorsBelongToTheRealm) {
+  unofficial_napi_realm realm = nullptr;
+  napi_value child = nullptr, global = nullptr;
+  ASSERT_EQ(unofficial_napi_create_realm(env, nullptr, &realm, &child), napi_ok);
+  ASSERT_EQ(napi_get_global(env, &global), napi_ok);
+  ASSERT_EQ(napi_set_named_property(env, global, "child", child), napi_ok);
+  unofficial_napi_realm_scope entered = 0;
+  ASSERT_EQ(unofficial_napi_enter_realm(env, realm, &entered), napi_ok);
+#ifndef NAPI_INSTALL_WEBASSEMBLY
+  ASSERT_EQ(napi_webassembly_install(env), napi_ok);
+#endif
+  Eval(env, "if (typeof WebAssembly !== 'object') throw Error('missing WebAssembly')");
+  napi_value ns = nullptr;
+  ASSERT_EQ(napi_webassembly_create(env, &ns), napi_ok);
+  ASSERT_EQ(napi_set_named_property(env, child, "again", ns), napi_ok);
+  ASSERT_EQ(unofficial_napi_leave_realm(env, entered), napi_ok);
+  Eval(env, R"JS(
+    const C = child.WebAssembly;
+    check(C === child.again && C !== W, 'realm-local namespace');
+    check(C.Module !== W.Module, 'realm-local constructor');
+    const bytes = new Uint8Array([0,97,115,109,1,0,0,0,5,3,1,0,1,7,5,1,1,97,2,0]);
+    const Memory = C.Memory;
+    C.Memory = null;
+    const childMemory = new C.Instance(new C.Module(bytes)).exports.a;
+    check(childMemory instanceof Memory && !(childMemory instanceof W.Memory), 'child export');
+    const parentMemory = new W.Instance(new W.Module(bytes)).exports.a;
+    check(parentMemory instanceof W.Memory && !(parentMemory instanceof Memory), 'parent export');
+  )JS");
+}
+
+TEST_F(WebAssemblyTest, DiscardedRealmReleasesItsNamespace) {
+  napi_handle_scope handles = nullptr;
+  ASSERT_EQ(napi_open_handle_scope(env, &handles), napi_ok);
+  unofficial_napi_realm realm = nullptr;
+  ASSERT_EQ(unofficial_napi_create_realm(env, nullptr, &realm, nullptr), napi_ok);
+  unofficial_napi_realm_scope entered = 0;
+  ASSERT_EQ(unofficial_napi_enter_realm(env, realm, &entered), napi_ok);
+  napi_value ns = nullptr;
+  ASSERT_EQ(napi_webassembly_create(env, &ns), napi_ok);
+  napi_ref weak = nullptr;
+  ASSERT_EQ(napi_create_reference(env, ns, 0, &weak), napi_ok);
+  ASSERT_EQ(unofficial_napi_leave_realm(env, entered), napi_ok);
+  ASSERT_EQ(napi_close_handle_scope(env, handles), napi_ok);
+  ASSERT_EQ(unofficial_napi_collect_garbage(env), napi_ok);
+  napi_value collected = nullptr;
+  ASSERT_EQ(napi_get_reference_value(env, weak, &collected), napi_ok);
+  EXPECT_EQ(collected, nullptr);
+  EXPECT_EQ(napi_delete_reference(env, weak), napi_ok);
+}
 
 TEST_F(WebAssemblyTest, ExportUsesSignatureArity) {
   Eval(env, R"JS(
@@ -211,10 +263,14 @@ TEST_F(WebAssemblyTest, OnlyCarriersRequireTheExtensionAtTheReceiver) {
   ASSERT_EQ(napi_get_array_length(receiver.env, out, &length), napi_ok);
   EXPECT_EQ(length, 3u);
   ASSERT_EQ(unofficial_napi_message_create(env, module, &message), napi_ok);
+#ifdef NAPI_INSTALL_WEBASSEMBLY
+  EXPECT_EQ(unofficial_napi_message_take(receiver.env, message, &out), napi_ok);
+#else
   EXPECT_EQ(unofficial_napi_message_take(receiver.env, message, &out),
             napi_pending_exception);
   napi_value error = nullptr;
   EXPECT_EQ(napi_get_and_clear_last_exception(receiver.env, &error), napi_ok);
+#endif
   ASSERT_EQ(unofficial_napi_message_create(env, module, &message), napi_ok);
   unofficial_napi_message_drop(message);
 }

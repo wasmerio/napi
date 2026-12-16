@@ -26,6 +26,10 @@
   `unofficial_napi_run_script`, `unofficial_napi_compile_function`, module
   creation and `unofficial_napi_bytecode_open`. A NULL realm there means the
   env's own, also while another realm is current.
+- **Optional extensions install per realm.** With `NAPI_INSTALL_TEMPORAL`
+  (V8 and QuickJS) or `NAPI_INSTALL_WEBASSEMBLY` (QuickJS), the provider
+  installs [Temporal](temporal.md) or [WebAssembly](webassembly.md) in
+  each new realm, including the initial realm. Each gets its own constructors.
 - **Hooks, instance data and cleanup hooks stay on the env.** A hook fires
   for code running in any of its realms, as Node's hooks do for vm contexts.
   Hooks, finalizers, cleanup hooks and interrupt callbacks run in the env's

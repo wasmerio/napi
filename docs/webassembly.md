@@ -10,8 +10,13 @@ and a `Module` or a shared `Memory` can be sent in a message.
 
 ## Enable the extension
 
-Set `NAPI_BUILD_WEBASSEMBLY=ON` when configuring the repository with CMake,
-and set `NAPI_WEBASSEMBLY_C_API_TARGET` to a target that provides the C API:
+Set `NAPI_INSTALL_WEBASSEMBLY=ON` in CMake to build the extension and
+install it in the initial realm and every new QuickJS realm before scripts
+run. Link the QuickJS provider as usual. V8 keeps its native WebAssembly
+and the embedder's existing policy.
+
+For explicit installation, set only `NAPI_BUILD_WEBASSEMBLY=ON`.
+Both modes require `NAPI_WEBASSEMBLY_C_API_TARGET` to supply the C API,
 its `wasm.h` and, natively, its library (`libwasmer.a`). A WASIX build
 imports the C API from its host, from the `wasm_c_api_v0` module that
 napi's runner serves, so there the target only needs to provide `wasm.h`.
@@ -28,16 +33,14 @@ target_link_libraries(my_host PRIVATE napi_webassembly napi_quickjs)
 
 The default builds leave the extension disabled and need no Wasm C API.
 
-Once the host has created the environment, call the installer on the owner
-thread in an active handle scope, before running application code. Do it in
-every environment that should have WebAssembly, workers included: a message
-that carries a `Module` or a `Memory` can only be read in an environment
-that has it.
+For explicit installation, call the installer on the owner thread in an
+active handle scope in each realm that needs WebAssembly. A message
+carrying a `Module` or a `Memory` needs the extension in the receiving realm.
 
 ```c
 #include "napi_webassembly.h"
 
-napi_status initialize_env(napi_env env) {
+napi_status initialize_realm(napi_env env) {
   return napi_webassembly_install(env);
 }
 ```
@@ -59,10 +62,10 @@ napi_status export_webassembly(napi_env env, napi_value exports) {
 }
 ```
 
-Unlike Temporal's factory, it returns the environment's one namespace: the
-first call creates it, later calls return the same object. The objects the
-extension makes itself, such as a `Module` read from a message or a
-`Memory` an instance exports, take their constructors from it. With V8,
+Each realm owns its namespace and original constructors. Repeated calls in
+the same realm reuse that namespace. A `Module` read from a message or
+a `Memory` an instance exports uses the receiving realm's constructors.
+The environment shares the underlying Wasm engine and store. With V8,
 whose engine has its own WebAssembly, `napi_webassembly_create` fails with
 `napi_generic_failure` and throws nothing.
 

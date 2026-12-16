@@ -181,6 +181,13 @@ namespace
         }
 
         JS_SetContextOpaque(context, env);
+        napi_status status = env->install_realm_extensions(context, JS_UNDEFINED);
+        if (status != napi_ok)
+        {
+            JS_SetContextOpaque(context, nullptr);
+            delete env;
+            return status;
+        }
         agent->attach_promise_hook();
         agent->attach_module_hooks();
         *result = env;

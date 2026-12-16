@@ -196,6 +196,13 @@ fn main() {
         )
         .file(napi_v8_src.join("edge_v8_platform.cc").to_str().unwrap());
 
+    // Native hosts opt in with a directory containing the two CMake archives.
+    println!("cargo:rerun-if-env-changed=NAPI_TEMPORAL_DIR");
+    let temporal = read_env_value("NAPI_TEMPORAL_DIR", &[]);
+    if temporal.is_some() {
+        build.define("NAPI_INSTALL_TEMPORAL", "1");
+    }
+
     for raw in v8_defines.split(&[';', ',', ' '][..]) {
         let entry = raw.trim();
         if entry.is_empty() {
@@ -211,6 +218,12 @@ fn main() {
     build.compile("napi_bridge");
 
     emit_library_link(&v8.library_path);
+    if let Some(dir) = temporal {
+        println!("cargo:rerun-if-changed={dir}");
+        println!("cargo:rustc-link-search=native={dir}");
+        println!("cargo:rustc-link-lib=static=napi_temporal");
+        println!("cargo:rustc-link-lib=static=temporal_capi");
+    }
     for extra_link in &v8.extra_links {
         emit_extra_link(extra_link);
     }
