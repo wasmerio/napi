@@ -25,6 +25,10 @@ namespace napi_webassembly
     // engine's serializer can skip asking about every object.
     bool has_serializable_objects(napi_env env);
 
+    // Whether serialize_object would carry `value`: a WebAssembly.Module or
+    // a shared WebAssembly.Memory. Has no side effects.
+    bool is_serializable_object(napi_env env, napi_value value);
+
     // For an engine's message serializer, which carries a WebAssembly.Module
     // or a shared WebAssembly.Memory as the engine-specific `carrier`
     // (a SharedArrayBuffer that the message holds by reference) and turns

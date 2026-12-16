@@ -85,6 +85,7 @@ add_library(napi_quickjs STATIC
   src/internal/napi_util.cc
   src/internal/napi_value.cc
   src/internal/napi_webassembly_engine.cc
+  src/internal/napi_webassembly_message.cc
   src/unofficial_napi.cc
 )
 if(NAPI_ENABLE_LIFETIME_TRACKER)

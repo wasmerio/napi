@@ -2756,6 +2756,18 @@ namespace napi_webassembly
         return state != nullptr && state->made_serializable;
     }
 
+    bool is_serializable_object(napi_env env, napi_value value)
+    {
+        if (env == nullptr || value == nullptr)
+            return false;
+        if (auto *module =
+                Unwrap<WasmModuleObject>(env, value, WasmObjectKind::kModule);
+            module != nullptr)
+            return module->module != nullptr;
+        auto *memory = Unwrap<WasmMemoryObject>(env, value, WasmObjectKind::kMemory);
+        return memory != nullptr && memory->memory != nullptr && memory->shared;
+    }
+
     int serialize_object(napi_env env, napi_value value, napi_value *carrier)
     {
         if (env == nullptr || value == nullptr || carrier == nullptr)

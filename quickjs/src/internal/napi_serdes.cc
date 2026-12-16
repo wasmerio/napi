@@ -4,7 +4,7 @@
 #include "internal/napi_shared_array_buffer.h"
 #include "internal/napi_util.h"
 #include "internal/napi_value.h"
-#include "internal/napi_webassembly_engine.h"
+#include "internal/napi_webassembly_message.h"
 #include "node_api.h"
 
 #include <cstdlib>
@@ -31,6 +31,8 @@ namespace quickjs::detail
         size_t sab_tab_len = 0;
         uint8_t **sab_tab = nullptr;
         uint8_t *bytes = nullptr;
+        // Written as napi_webassembly_message__'s envelope.
+        bool webassembly = false;
     };
 
     // Brief: ReadBytesFromArrayBufferLike belongs to the serdes compatibility layer.
@@ -678,16 +680,28 @@ namespace quickjs::detail
     {
         if (!napi_util__::check_env(env) || value == nullptr || payload_out == nullptr)
             return napi_invalid_arg;
+        JSContext *ctx = napi_util__::context(env);
+        // A message that reaches napi's WebAssembly objects is written as an
+        // envelope, which holds the carriers' buffers until the payload does.
+        JSValue envelope = JS_UNDEFINED;
+        napi_status wrap_status =
+            napi_webassembly_message__::wrap(env, napi_quickjs_value_inner(env, value), &envelope);
+        if (wrap_status != napi_ok)
+            return wrap_status;
+        struct envelope_guard
+        {
+            JSContext *ctx;
+            JSValue value;
+            ~envelope_guard() { JS_FreeValue(ctx, value); }
+        } envelope_holder{ctx, envelope};
+        const bool webassembly = !JS_IsUndefined(envelope);
         size_t size = 0;
         JSSABTab sab_tab{};
-        // Declared first, so it goes last: after the payload holds the
-        // buffers of the carriers it holds.
-        napi_webassembly_writer__ webassembly(env);
-        uint8_t *bytes = JS_WriteObject2(napi_util__::context(env),
+        uint8_t *bytes = JS_WriteObject2(ctx,
                                          &size,
-                                         napi_quickjs_value_inner(env, value),
-                                         JS_WRITE_OBJ_SAB | JS_WRITE_OBJ_REFERENCE |
-                                             webassembly.flags(),
+                                         webassembly ? envelope
+                                                     : napi_quickjs_value_inner(env, value),
+                                         JS_WRITE_OBJ_SAB | JS_WRITE_OBJ_REFERENCE,
                                          &sab_tab);
         if (bytes == nullptr)
             return napi_generic_failure;
@@ -699,6 +713,7 @@ namespace quickjs::detail
             return napi_generic_failure;
         }
         payload->length = size;
+        payload->webassembly = webassembly;
         payload->sab_tab_len = 0;
         payload->sab_tab = nullptr;
         payload->bytes = nullptr;
@@ -747,12 +762,17 @@ namespace quickjs::detail
         JSValue value = JS_ReadObject2(napi_util__::context(env),
                                        serialized->bytes,
                                        serialized->length,
-                                       JS_READ_OBJ_SAB | JS_READ_OBJ_REFERENCE |
-                                           napi_webassembly_read_flags(env),
+                                       JS_READ_OBJ_SAB | JS_READ_OBJ_REFERENCE,
                                        &sab_tab);
         js_free(napi_util__::context(env), sab_tab.tab);
         if (JS_IsException(value))
             return napi_pending_exception;
+        if (serialized->webassembly)
+        {
+            napi_status status = napi_webassembly_message__::unwrap(env, value, &value);
+            if (status != napi_ok)
+                return status;
+        }
         return napi_util__::wrap_owned(env, value, result_out);
     }
 

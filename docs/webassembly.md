@@ -42,14 +42,24 @@ in the `napi_webassembly_engine` namespace of
 The engine also calls the module:
 
 - `napi_webassembly::install(env)` as it makes each env;
-- `serialize_object` / `deserialize_object` from its message serializer.
+- `is_serializable_object`, `serialize_object` and `deserialize_object`
+  from its message serializer.
   A `WebAssembly.Module` or a shared `WebAssembly.Memory` is carried as a
   SharedArrayBuffer that holds the Wasm engine's shared handle
   (`wasm_module_share`, `wasm_memory_share`). The receiving env makes a new
   object from it (`wasm_module_obtain`, `wasm_memory_obtain`). This is what
-  V8's ValueSerializer does for its own WebAssembly objects. QuickJS calls them
-  through the fork's host object functions (`JS_SetHostObjectFunctions`,
-  `JS_WRITE_OBJ_HOST_OBJECT`), only for an env that made such an object.
+  V8's ValueSerializer does for its own WebAssembly objects.
+
+  QuickJS's serializer has no such delegate, so the provider does the work
+  around it (`quickjs/src/internal/napi_webassembly_message.cc`), and only
+  for an env that has made such an object. If the message reaches one, the
+  provider copies the message's arrays, plain objects, Maps and Sets, with
+  each WebAssembly object replaced by an empty placeholder object. It writes
+  `[copy, placeholders, carriers]` in the message's place and marks the
+  payload. `JS_WRITE_OBJ_REFERENCE` keeps the placeholders' identity. The
+  reader rebuilds each object from its carrier and puts it in its
+  placeholder's place. A message with no WebAssembly object is written as it
+  is.
 
 ## Buffers the process cannot address
 
