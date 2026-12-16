@@ -40,6 +40,34 @@ int runtime_interrupt_handler(JSRuntime *rt, void *opaque)
   return 0;
 }
 
+// Read an intrinsic data property without invoking getters on an attached
+// context. A missing intrinsic stays undefined.
+JSValue own_value(JSContext *ctx, JSValueConst holder, const char *name)
+{
+  if (!JS_IsObject(holder)) return JS_UNDEFINED;
+  JSAtom key = JS_NewAtom(ctx, name);
+  if (key == JS_ATOM_NULL) return JS_UNDEFINED;
+  JSPropertyDescriptor desc;
+  int found = JS_GetOwnProperty(ctx, &desc, holder, key);
+  JS_FreeAtom(ctx, key);
+  if (found <= 0) return JS_UNDEFINED;
+  JS_FreeValue(ctx, desc.getter);
+  JS_FreeValue(ctx, desc.setter);
+  return desc.value;
+}
+
+// Consume a native sample to get its intrinsic prototype without resolving
+// a constructor on the realm's global.
+JSValue prototype_member(JSContext *ctx, JSValue sample, const char *name)
+{
+  JSValue proto = JS_GetPrototype(ctx, sample);
+  JSValue result = own_value(ctx, proto, name);
+  JS_FreeValue(ctx, proto);
+  JS_FreeValue(ctx, sample);
+  if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
+  return result;
+}
+
 // The getter of `object`'s own property `name`; undefined if there is none.
 JSValue own_getter(JSContext *ctx, JSValueConst object, const char *name)
 {
@@ -186,6 +214,13 @@ napi_env__::napi_env__(napi_agent__ *agent, JSContext *context, int32_t module_a
   {
     agent_->open_root_scope(this);
     JSValue global = JS_GetGlobalObject(context_);
+    date_get_time_ = prototype_member(context_, JS_NewDate(context_, 0), "getTime");
+    bigint_constructor_ = capture_bigint(context_);
+    JSValue symbol = prototype_member(context_, JS_NewSymbol(context_, "", false), "constructor");
+    to_primitive_symbol_ = own_value(context_, symbol, "toPrimitive");
+    to_string_tag_symbol_ = own_value(context_, symbol, "toStringTag");
+    JS_FreeValue(context_, symbol);
+    if (JS_HasException(context_)) JS_FreeValue(context_, JS_GetException(context_));
     JSValue data_view = JS_GetPropertyStr(context_, global, "DataView");
     // Views of any realm share these getters' behaviour: they read the view's
     // internal slots, whatever realm made it.
@@ -270,6 +305,10 @@ void napi_env__::prepare_teardown()
   if (context_ != nullptr)
   {
     extension_messages_.teardown(context_);
+    JS_FreeValue(context_, date_get_time_);
+    JS_FreeValue(context_, bigint_constructor_);
+    JS_FreeValue(context_, to_primitive_symbol_);
+    JS_FreeValue(context_, to_string_tag_symbol_);
     JS_FreeValue(context_, data_view_constructor_);
     for (view_getters__ *getters : {&typed_array_getters_, &data_view_getters_})
     {
@@ -529,6 +568,25 @@ bool napi_env__::view_layout(JSValueConst view, napi_view_layout__ *layout) cons
   if (!JS_IsUninitialized(earlier))
     JS_Throw(context_, earlier);
   return found;
+}
+
+JSValue napi_env__::capture_bigint(JSContext *ctx)
+{
+  return prototype_member(ctx, JS_NewBigInt64(ctx, 0), "constructor");
+}
+
+JSValue napi_env__::convert_bigint(JSValueConst primitive) const
+{
+  auto *ctx = context();
+  if (ctx == context_)
+    return JS_Call(ctx, bigint_constructor_, JS_UNDEFINED, 1, &primitive);
+  // The anchor is private and this is an immutable own property, set before
+  // the new realm runs any code.
+  JSValue ctor = JS_GetPropertyStr(ctx, current_realm_anchor(), "BigInt");
+  if (JS_IsException(ctor)) return ctor;
+  JSValue result = JS_Call(ctx, ctor, JS_UNDEFINED, 1, &primitive);
+  JS_FreeValue(ctx, ctor);
+  return result;
 }
 
 JSValueConst napi_env__::data_view_constructor() const

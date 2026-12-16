@@ -6,6 +6,7 @@
 #include "internal/napi_set_property.h"
 #include "internal/napi_shared_array_buffer.h"
 #include "internal/napi_util.h"
+#include "napi_extension.h"
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -145,6 +146,118 @@ JSValue JS_NewStringLenNodeUtf8(JSContext *ctx, const char *str, size_t length)
     if (napi_util__::check_env(env) && (env)->termination_requested())         \
       return napi_util__::fail_if_terminating((env), (env)->context());        \
   } while (0)
+
+namespace napi_extension
+{
+  napi_status get_intrinsic(
+      napi_env env, intrinsic which, napi_value *result)
+  {
+    if (!napi_util__::check_env(env) || !result) return napi_invalid_arg;
+    JSContext *ctx = env->context();
+    JSValue value;
+    if (which == intrinsic::global)
+      value = JS_GetGlobalObject(ctx);
+    else
+    {
+      JSValueConst symbol = which == intrinsic::to_primitive ? env->to_primitive_symbol()
+                          : which == intrinsic::to_string_tag ? env->to_string_tag_symbol()
+                          : JS_UNDEFINED;
+      if (!JS_IsSymbol(symbol)) return napi_invalid_arg;
+      value = JS_DupValue(ctx, symbol);
+    }
+    *result = env->wrap_value_in_current_scope(value, true);
+    return *result ? napi_ok : napi_generic_failure;
+  }
+
+  napi_status primitive_to_bigint(
+      napi_env env, napi_value primitive, napi_value *result)
+  {
+    NAPI_QUICKJS_RETURN_IF_TERMINATING(env);
+    if (!napi_util__::check_value(env, primitive) || !result) return napi_invalid_arg;
+    JSContext *ctx = env->context();
+    JSValueConst v = napi_quickjs_value_inner(env, primitive);
+    if (JS_IsObject(v)) return napi_invalid_arg;
+    if (JS_IsNumber(v))
+    {
+      JS_ThrowTypeError(ctx, "Cannot convert a number to a BigInt");
+      return napi_util__::return_pending_if_caught(env, "Expected BigInt");
+    }
+    JSValue out = JS_IsBigInt(v) ? JS_DupValue(ctx, v)
+                               : env->convert_bigint(v);
+    if (JS_IsException(out))
+      return napi_util__::return_pending_if_caught(env, "BigInt conversion failed");
+    *result = env->wrap_value_in_current_scope(out, true);
+    return *result ? napi_ok : napi_generic_failure;
+  }
+
+  napi_status get_own_descriptor(
+      napi_env env, napi_value object, napi_value key, own_descriptor *out)
+  {
+    NAPI_QUICKJS_RETURN_IF_TERMINATING(env);
+    if (!napi_util__::check_value(env, object) || !napi_util__::check_value(env, key) || !out)
+      return napi_invalid_arg;
+    *out = {};
+    auto *ctx = env->context();
+    auto target = napi_quickjs_value_inner(env, object);
+    auto name = napi_quickjs_value_inner(env, key);
+    if (!JS_IsObject(target)) return napi_object_expected;
+    if (!JS_IsString(name) && !JS_IsSymbol(name)) return napi_name_expected;
+    JSAtom atom = JS_ValueToAtom(ctx, name);
+    if (atom == JS_ATOM_NULL)
+      return napi_util__::return_pending_if_caught(env, "Cannot create property key");
+    JSPropertyDescriptor desc;
+    int found = JS_GetOwnProperty(ctx, &desc, target, atom);
+    JS_FreeAtom(ctx, atom);
+    if (found < 0) return napi_util__::return_pending_if_caught(env, "Cannot get descriptor");
+    if (!found) return napi_ok;
+    int flags = 0;
+    if (desc.flags & JS_PROP_CONFIGURABLE) flags |= napi_configurable;
+    if (desc.flags & JS_PROP_ENUMERABLE) flags |= napi_enumerable;
+    if (desc.flags & JS_PROP_WRITABLE) flags |= napi_writable;
+    out->attributes = static_cast<napi_property_attributes>(flags);
+    if (desc.flags & JS_PROP_GETSET)
+    {
+      JS_FreeValue(ctx, desc.value);
+      out->getter = env->wrap_value_in_current_scope(desc.getter, true);
+      out->setter = env->wrap_value_in_current_scope(desc.setter, true);
+      return out->getter && out->setter ? napi_ok : napi_generic_failure;
+    }
+    JS_FreeValue(ctx, desc.getter);
+    JS_FreeValue(ctx, desc.setter);
+    out->value = env->wrap_value_in_current_scope(desc.value, true);
+    return out->value ? napi_ok : napi_generic_failure;
+  }
+
+  napi_status define_accessor(
+      napi_env env, napi_value object, napi_value key, napi_value getter, napi_value setter,
+      napi_property_attributes attributes)
+  {
+    NAPI_QUICKJS_RETURN_IF_TERMINATING(env);
+    if (!napi_util__::check_value(env, object) || !napi_util__::check_value(env, key) ||
+        !napi_util__::check_value(env, getter) || !napi_util__::check_value(env, setter) ||
+        (attributes & ~(napi_configurable | napi_enumerable)))
+      return napi_invalid_arg;
+    auto *ctx = env->context();
+    auto target = napi_quickjs_value_inner(env, object);
+    auto name = napi_quickjs_value_inner(env, key);
+    auto get = napi_quickjs_value_inner(env, getter);
+    auto set = napi_quickjs_value_inner(env, setter);
+    if (!JS_IsObject(target)) return napi_object_expected;
+    if (!JS_IsString(name) && !JS_IsSymbol(name)) return napi_name_expected;
+    if ((!JS_IsUndefined(get) && !JS_IsFunction(ctx, get)) ||
+        (!JS_IsUndefined(set) && !JS_IsFunction(ctx, set))) return napi_function_expected;
+    int flags = JS_PROP_HAS_GET | JS_PROP_HAS_SET | JS_PROP_HAS_ENUMERABLE | JS_PROP_HAS_CONFIGURABLE;
+    if (attributes & napi_configurable) flags |= JS_PROP_CONFIGURABLE;
+    if (attributes & napi_enumerable) flags |= JS_PROP_ENUMERABLE;
+    JSAtom atom = JS_ValueToAtom(ctx, name);
+    if (atom == JS_ATOM_NULL)
+      return napi_util__::return_pending_if_caught(env, "Cannot create property key");
+    int ok = JS_DefineProperty(ctx, target, atom, JS_UNDEFINED, get, set, flags);
+    JS_FreeAtom(ctx, atom);
+    if (ok < 0) return napi_util__::return_pending_if_caught(env, "Cannot define accessor");
+    return ok ? napi_ok : napi_generic_failure;
+  }
+} // namespace napi_extension
 
 extern "C"
 {
@@ -287,11 +400,19 @@ extern "C"
       return (*result == nullptr) ? napi_generic_failure : napi_ok;
     }
 
-    std::string literal;
-    if (sign_bit != 0)
-      literal.push_back('-');
-    literal += "0x";
+    if (used_words == 1 && (!sign_bit || words[0] <= INT64_MAX))
+    {
+      JSValue v = sign_bit ? JS_NewBigInt64(env->context(), -static_cast<int64_t>(words[0]))
+                           : JS_NewBigUint64(env->context(), words[0]);
+      if (JS_IsException(v))
+        return napi_util__::return_pending_if_caught(env, "Failed to create BigInt");
+      *result = env->wrap_value_in_current_scope(v, true);
+      return *result ? napi_ok : napi_generic_failure;
+    }
 
+    // Parse a numeric string with the original intrinsic. Never compile
+    // generated source. BigInt accepts a sign only on decimal strings.
+    std::string literal = "0x";
     char chunk[17];
     std::snprintf(chunk, sizeof(chunk), "%llx",
                   static_cast<unsigned long long>(words[used_words - 1]));
@@ -304,10 +425,23 @@ extern "C"
       literal += chunk;
     }
 
-    literal.push_back('n');
-    JSValue bigint = JS_Eval(env->context(), literal.c_str(), literal.size(),
-                             "<napi_create_bigint_words>", JS_EVAL_TYPE_GLOBAL);
-
+    JSContext *ctx = env->context();
+    auto parse = [&](const std::string &text) {
+      JSValue arg = JS_NewStringLen(ctx, text.data(), text.size());
+      if (JS_IsException(arg)) return JS_EXCEPTION;
+      JSValue v = env->convert_bigint(arg);
+      JS_FreeValue(ctx, arg);
+      return v;
+    };
+    JSValue bigint = parse(literal);
+    if (sign_bit && !JS_IsException(bigint))
+    {
+      const char *digits = JS_ToCString(ctx, bigint);
+      JS_FreeValue(ctx, bigint);
+      if (!digits) return napi_util__::return_pending_if_caught(env, "Failed to convert BigInt");
+      bigint = parse(std::string("-") + digits);
+      JS_FreeCString(ctx, digits);
+    }
     if (JS_IsException(bigint))
       return napi_util__::return_pending_if_caught(env, "Failed to create BigInt from words");
 
@@ -1231,16 +1365,9 @@ extern "C"
     if (!JS_IsDate(local))
       return napi_date_expected;
 
-    // No JS_GetDateValue in QuickJS — call .valueOf() which returns the epoch ms
-    JSValue valueOf = JS_GetPropertyStr(env->context(), local, "valueOf");
-    if (JS_IsException(valueOf))
-      return napi_util__::return_pending_if_caught(env, "Failed to get Date.valueOf");
-
-    JSValue ms = JS_Call(env->context(), valueOf, local, 0, nullptr);
-    JS_FreeValue(env->context(), valueOf);
-
+    JSValue ms = JS_Call(env->context(), env->date_get_time(), local, 0, nullptr);
     if (JS_IsException(ms))
-      return napi_util__::return_pending_if_caught(env, "Failed to call Date.valueOf");
+      return napi_util__::return_pending_if_caught(env, "Failed to read Date value");
 
     int rc = JS_ToFloat64(env->context(), result, ms);
     JS_FreeValue(env->context(), ms);
@@ -2916,106 +3043,53 @@ extern "C"
     if (napi_external__::is_external(obj))
       return napi_util__::invalid_arg(env);
 
-    if (napi_external__::get_wrap_record(env->context(), obj) != nullptr)
-      return napi_util__::invalid_arg(env);
-
+    if (result && !finalize_cb) return napi_util__::invalid_arg(env);
+    auto *entry = env->agent()->metadata(env->context(), obj, true);
+    if (!entry)
+      return napi_util__::return_pending_if_caught(env, "Failed to track wrapped object");
+    if (entry->wrap) return napi_util__::invalid_arg(env);
     auto *wrap = napi_external_backing_store_hint__::create(env, native_object, finalize_cb, finalize_hint);
-    if (wrap == nullptr)
+    if (!wrap) return napi_generic_failure;
+    if (result)
     {
-      return napi_generic_failure;
-    }
-
-    if (JS_SetOpaque(obj, wrap) != 0)
-    {
-      JSValue stored = JS_NewObjectClass(env->context(), napi_external__::record_class_id());
-      if (JS_IsException(stored))
+      napi_status status = napi_create_reference(env, js_object, 0, result);
+      if (status != napi_ok)
       {
         napi_external_backing_store_hint__::destroy(wrap);
-        return napi_util__::return_pending_if_caught(env, "Failed to create wrap record");
-      }
-      wrap->set_weak_target(obj);
-      JS_SetOpaque(stored, wrap);
-      if (JS_DefinePropertyValueStr(env->context(), obj, napi_external__::wrap_property(), stored,
-                                    JS_PROP_CONFIGURABLE) < 0)
-      {
-        wrap->set_weak_target(JS_UNDEFINED);
-        JS_SetOpaque(stored, nullptr);
-        JS_FreeValue(env->context(), stored);
-        napi_external_backing_store_hint__::destroy(wrap);
-        return napi_util__::return_pending_if_caught(env, "Failed to attach wrap record");
+        return status;
       }
     }
-
-    if (result != nullptr)
-      return napi_create_reference(env, js_object, 0, result);
-
+    entry->wrap = wrap;
     return napi_ok;
   }
 
-  napi_status napi_unwrap(napi_env env, napi_value js_object, void **result)
+  static napi_status get_wrap(napi_env env, napi_value object, void **result, bool remove)
   {
-    if (!napi_util__::check_value(env, js_object) || result == nullptr)
+    if (!napi_util__::check_value(env, object) || !result)
       return napi_invalid_arg;
-
-    auto obj = napi_quickjs_value_inner(env, js_object);
-    auto *wrap = napi_external__::get_wrap_record(env->context(), obj);
-    // A wrap the env's release has finalized is gone: its finalizer may have
-    // freed the native object.
-    if (wrap == nullptr || wrap->finalize_invoked())
-      return napi_invalid_arg;
-
+    auto obj = napi_quickjs_value_inner(env, object);
+    if (!JS_IsObject(obj)) return napi_object_expected;
+    auto *entry = env->agent()->metadata(env->context(), obj, false);
+    auto *wrap = entry ? entry->wrap : nullptr;
+    // The object may still be reachable while release runs its finalizers.
+    if (!wrap || wrap->finalize_invoked()) return napi_util__::invalid_arg(env);
     *result = wrap->external_data();
+    if (remove)
+    {
+      entry->wrap = nullptr;
+      napi_external_backing_store_hint__::destroy(wrap);
+    }
     return napi_ok;
   }
 
-  napi_status napi_remove_wrap(napi_env env, napi_value js_object, void **result)
+  napi_status napi_unwrap(napi_env env, napi_value object, void **result)
   {
-    if (!napi_util__::check_value(env, js_object) || result == nullptr)
-      return napi_invalid_arg;
+    return get_wrap(env, object, result, false);
+  }
 
-    auto obj = napi_quickjs_value_inner(env, js_object);
-    if (!JS_IsObject(obj))
-      return napi_object_expected;
-
-    auto *wrap = napi_external__::get_wrap_record(env->context(), obj);
-    // As Node, an object with no wrap is an invalid argument; so is one whose
-    // wrap the env's release has finalized, as in napi_unwrap.
-    if (wrap == nullptr || wrap->finalize_invoked())
-      return napi_util__::invalid_arg(env);
-
-    *result = wrap->external_data();
-
-    if (JS_SetOpaque(obj, nullptr) != 0)
-    {
-      JSValue stored = JS_GetPropertyStr(env->context(), obj, napi_external__::wrap_property());
-      if (JS_IsException(stored))
-      {
-        JSValue exc = JS_GetException(env->context());
-        JS_FreeValue(env->context(), exc);
-        return napi_util__::return_pending_if_caught(env, "Failed to get wrap record");
-      }
-      if (!JS_IsUndefined(stored))
-      {
-        JS_SetOpaque(stored, nullptr);
-      }
-
-      JSAtom key = JS_NewAtom(env->context(), napi_external__::wrap_property());
-      if (JS_DeleteProperty(env->context(), obj, key, 0) < 0)
-      {
-        if (!JS_IsUndefined(stored))
-        {
-          JS_SetOpaque(stored, wrap);
-        }
-        JS_FreeValue(env->context(), stored);
-        JS_FreeAtom(env->context(), key);
-        return napi_util__::return_pending_if_caught(env, "Failed to remove wrap record");
-      }
-      JS_FreeValue(env->context(), stored);
-      JS_FreeAtom(env->context(), key);
-    }
-
-    napi_external_backing_store_hint__::destroy(wrap);
-    return napi_ok;
+  napi_status napi_remove_wrap(napi_env env, napi_value object, void **result)
+  {
+    return get_wrap(env, object, result, true);
   }
 
   napi_status NAPI_CDECL napi_throw_error(napi_env env,
@@ -3503,16 +3577,12 @@ extern "C"
     if (!JS_IsObject(target))
       return napi_invalid_arg;
 
-    // Encode the two 64-bit halves as a single JS string "lower:upper"
-    // so we don't need a separate allocation.
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%llu:%llu",
-             (unsigned long long)type_tag->lower,
-             (unsigned long long)type_tag->upper);
-
-    JS_DefinePropertyValueStr(env->context(), target, napi_external__::type_tag_property(),
-                              JS_NewString(env->context(), buf),
-                              JS_PROP_C_W_E); // not enumerable would be nicer but this is simplest
+    auto *entry = env->agent()->metadata(env->context(), target, true);
+    if (!entry)
+      return napi_util__::return_pending_if_caught(env, "Failed to track tagged object");
+    if (entry->tagged) return napi_util__::invalid_arg(env);
+    entry->tag = *type_tag;
+    entry->tagged = true;
     return napi_ok;
   }
 
@@ -3521,32 +3591,11 @@ extern "C"
                                                     const napi_type_tag *type_tag,
                                                     bool *result)
   {
-    if (!napi_util__::check_value(env, value) || type_tag == nullptr || result == nullptr)
+    if (!napi_util__::check_value(env, value) || !type_tag || !result)
       return napi_invalid_arg;
-
-    *result = false;
-
-    JSValue target = napi_quickjs_value_inner(env, value);
-    if (!JS_IsObject(target))
-      return napi_ok;
-
-    JSValue tag_val = JS_GetPropertyStr(env->context(), target, napi_external__::type_tag_property());
-    if (!JS_IsString(tag_val))
-    {
-      JS_FreeValue(env->context(), tag_val);
-      return napi_ok;
-    }
-
-    const char *stored = JS_ToCString(env->context(), tag_val);
-    JS_FreeValue(env->context(), tag_val);
-
-    char expected[64];
-    snprintf(expected, sizeof(expected), "%llu:%llu",
-             (unsigned long long)type_tag->lower,
-             (unsigned long long)type_tag->upper);
-
-    *result = (strcmp(stored, expected) == 0);
-    JS_FreeCString(env->context(), stored);
+    auto *entry = env->agent()->metadata(env->context(), napi_quickjs_value_inner(env, value), false);
+    *result = entry && entry->tagged && entry->tag.lower == type_tag->lower &&
+              entry->tag.upper == type_tag->upper;
     return napi_ok;
   }
 

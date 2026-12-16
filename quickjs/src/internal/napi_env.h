@@ -87,6 +87,14 @@ struct napi_env__
   // The env realm's DataView constructor, read when the env was made, before
   // any script could replace it; undefined if there was none.
   JSValueConst data_view_constructor() const;
+  // Pinned at environment creation. QuickJS lacks public C entry points
+  // for Date's internal value and arbitrary-precision BigInt parsing.
+  JSValueConst date_get_time() const { return date_get_time_; }
+  // The active realm's native BigInt function creates errors in that realm.
+  JSValue convert_bigint(JSValueConst primitive) const;
+  static JSValue capture_bigint(JSContext *ctx);
+  JSValueConst to_primitive_symbol() const { return to_primitive_symbol_; }
+  JSValueConst to_string_tag_symbol() const { return to_string_tag_symbol_; }
   // The layout of a typed array or DataView: its ArrayBuffer, byte offset and
   // byte length, read through the intrinsic getters as the env was made,
   // never through the view's properties, which scripts can redefine on the
@@ -236,6 +244,10 @@ private:
   JSContext *context_;
   int32_t module_api_version_ = 8;
   JSValue data_view_constructor_ = JS_UNDEFINED;
+  JSValue date_get_time_ = JS_UNDEFINED;
+  JSValue bigint_constructor_ = JS_UNDEFINED;
+  JSValue to_primitive_symbol_ = JS_UNDEFINED;
+  JSValue to_string_tag_symbol_ = JS_UNDEFINED;
   // The getters of the buffer, byteOffset and byteLength properties of
   // %TypedArray%.prototype and DataView.prototype, read when the env was made;
   // undefined if there were none.

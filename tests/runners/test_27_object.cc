@@ -7,6 +7,51 @@ extern "C" napi_value Init(napi_env env, napi_value exports);
 
 class Test27Object : public FixtureTestBase {};
 
+TEST_F(Test27Object, MetadataIsPrivateAndBoundToObjectIdentity) {
+  EnvScope s(runtime_.get());
+  napi_env env = s.env;
+  napi_value global, object;
+  ASSERT_EQ(napi_get_global(env, &global), napi_ok);
+  ASSERT_EQ(napi_create_object(env, &object), napi_ok);
+  ASSERT_EQ(napi_set_named_property(env, global, "target", object), napi_ok);
+  const napi_type_tag tag{23, 42};
+  const napi_type_tag other{23, 43};
+  int value = 123;
+  ASSERT_EQ(napi_type_tag_object(env, object, &tag), napi_ok);
+  EXPECT_EQ(napi_type_tag_object(env, object, &other), napi_invalid_arg);
+  ASSERT_EQ(napi_wrap(env, object, &value, nullptr, nullptr, nullptr), napi_ok);
+  ASSERT_TRUE(RunScript(s, R"JS(
+    if (Reflect.ownKeys(target).length) throw Error("visible metadata");
+    Object.freeze(target);
+    globalThis.inherited = Object.create(target);
+    globalThis.copied = Object.defineProperties({}, Object.getOwnPropertyDescriptors(target));
+    globalThis.proxy = new Proxy(target, {
+      get() { throw Error("get trap"); },
+      getOwnPropertyDescriptor() { throw Error("descriptor trap"); }
+    });
+  )JS", "metadata"));
+  for (const char* name : {"inherited", "copied", "proxy"}) {
+    napi_value impostor;
+    ASSERT_EQ(napi_get_named_property(env, global, name, &impostor), napi_ok);
+    bool tagged = true;
+    ASSERT_EQ(napi_check_object_type_tag(env, impostor, &tag, &tagged), napi_ok);
+    EXPECT_FALSE(tagged);
+    void* data = nullptr;
+    EXPECT_EQ(napi_unwrap(env, impostor, &data), napi_invalid_arg);
+  }
+  bool tagged = false;
+  ASSERT_EQ(napi_check_object_type_tag(env, object, &tag, &tagged), napi_ok);
+  EXPECT_TRUE(tagged);
+  void* data = nullptr;
+  ASSERT_EQ(napi_unwrap(env, object, &data), napi_ok);
+  EXPECT_EQ(data, &value);
+  ASSERT_EQ(napi_remove_wrap(env, object, &data), napi_ok);
+  EXPECT_EQ(data, &value);
+  EXPECT_EQ(napi_unwrap(env, object, &data), napi_invalid_arg);
+  ASSERT_EQ(napi_check_object_type_tag(env, object, &tag, &tagged), napi_ok);
+  EXPECT_TRUE(tagged);
+}
+
 TEST_F(Test27Object, PortedCoreFlow) {
   EnvScope s(runtime_.get());
   napi_value exports = nullptr;

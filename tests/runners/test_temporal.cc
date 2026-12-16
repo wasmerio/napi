@@ -1,6 +1,7 @@
 #include "test_env.h"
 #include "napi_temporal.h"
 
+#include <cstdlib>
 #include <string>
 #ifdef NAPI_TEMPORAL_TEST262_ROOT
 #include <filesystem>
@@ -99,6 +100,203 @@ TEST_F(TemporalTest, InstallationFailurePreservesRealmAndException) {
   RunJS(env, "eq('Temporal' in globalThis, false);");
 }
 
+TEST_F(TemporalTest, InstallationIgnoresReplacedGlobals) {
+  RunJS(env, R"JS(
+    delete globalThis.Temporal;
+    delete Date.prototype.toTemporalInstant;
+    const define = Object.defineProperty;
+    const original = Object.getOwnPropertyDescriptor;
+    const saved = [];
+    const fail = () => { throw Error("unexpected builtin lookup"); };
+    function poison(target, key) {
+      const desc = original(target, key);
+      saved.push(() => define(target, key, desc));
+      define(target, key, {get: fail, configurable: true});
+    }
+    const date = new Date(123);
+    const primitive = Symbol.toPrimitive;
+    globalThis.exercise = (ns) => {
+      const d = date.toTemporalInstant();
+      const nanos = new ns.Instant({ [primitive]() { return "-123456789012345678901"; } });
+      if (d.epochMilliseconds !== 123 || nanos.epochNanoseconds !== -123456789012345678901n)
+        throw Error("incorrect conversion");
+      if (ns.PlainDate.from("2000-02-29").year !== 2000) throw Error("incorrect date");
+    };
+    globalThis.restore = () => { for (const undo of saved) undo(); };
+    poison(Date.prototype, "getTime");
+    poison(Date.prototype, "valueOf");
+    poison(Object, "defineProperty");
+    poison(Object, "getOwnPropertyDescriptor");
+    for (const key of ["WeakMap", "Date", "Object", "Symbol", "BigInt"]) poison(globalThis, key);
+  )JS");
+  ASSERT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  napi_value global, ns;
+  ASSERT_EQ(napi_get_global(env, &global), napi_ok);
+  ASSERT_EQ(napi_temporal_create(env, &ns), napi_ok) << Exception(env);
+  ASSERT_EQ(napi_set_named_property(env, global, "other", ns), napi_ok);
+  RunJS(env, R"JS(
+    try {
+      exercise(Temporal);
+      exercise(other);
+    } finally {
+      restore();
+    }
+    throws(TypeError, () => new Temporal.Instant({valueOf() { return 1; }}));
+    throws(TypeError, () => Date.prototype.toTemporalInstant.call({}));
+    throws(RangeError, () => new Date(NaN).toTemporalInstant());
+  )JS");
+}
+
+TEST_F(TemporalTest, FailedInstallationRestoresOwnDescriptor) {
+  RunJS(env, R"JS(
+    delete globalThis.Temporal;
+    delete Date.prototype.toTemporalInstant;
+    Object.freeze(Date.prototype);
+    globalThis.read = () => undefined;
+    globalThis.write = () => {};
+    Object.defineProperty(globalThis, "Temporal",
+      {get: read, set: write, enumerable: true, configurable: true});
+  )JS");
+  ASSERT_EQ(napi_temporal_install(env), napi_pending_exception);
+  EXPECT_NE(Exception(env).find("TypeError"), std::string::npos);
+  RunJS(env, R"JS(
+    const d = Object.getOwnPropertyDescriptor(globalThis, "Temporal");
+    eq(d.get, read);
+    eq(d.set, write);
+    eq(d.enumerable, true);
+    eq(d.configurable, true);
+    Object.defineProperty(globalThis, "Temporal",
+      {value: undefined, writable: false, configurable: true, enumerable: true});
+  )JS");
+  ASSERT_EQ(napi_temporal_install(env), napi_pending_exception);
+  EXPECT_NE(Exception(env).find("TypeError"), std::string::npos);
+  RunJS(env, R"JS(
+    const d = Object.getOwnPropertyDescriptor(globalThis, "Temporal");
+    eq(d.value, undefined);
+    eq(d.writable, false);
+    eq(d.enumerable, true);
+    eq(d.configurable, true);
+  )JS");
+}
+
+TEST_F(TemporalTest, NativeFunctionsAndLazyInstallation) {
+  RunJS(env, "delete globalThis.Temporal; delete Date.prototype.toTemporalInstant;");
+  ASSERT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  ASSERT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  napi_value global, date, proto, temporal, to_instant;
+  ASSERT_EQ(napi_get_global(env, &global), napi_ok);
+  ASSERT_EQ(napi_get_named_property(env, global, "Date", &date), napi_ok);
+  ASSERT_EQ(napi_get_named_property(env, date, "prototype", &proto), napi_ok);
+  ASSERT_EQ(napi_create_string_utf8(env, "Temporal", NAPI_AUTO_LENGTH, &temporal), napi_ok);
+  ASSERT_EQ(napi_create_string_utf8(env, "toTemporalInstant", NAPI_AUTO_LENGTH, &to_instant), napi_ok);
+  auto lazy = [&](napi_value target, napi_value key, bool expected) {
+    bool pending = !expected;
+    EXPECT_EQ(unofficial_napi_is_lazy_data_property(env, target, key, &pending), napi_ok);
+    EXPECT_EQ(pending, expected);
+  };
+  lazy(global, temporal, true);
+  lazy(proto, to_instant, true);
+  RunJS(env, R"JS(
+    const convert = Date.prototype.toTemporalInstant;
+    eq(convert.name, "toTemporalInstant");
+    eq(convert.length, 0);
+    eq(Object.hasOwn(convert, "prototype"), false);
+  )JS");
+  lazy(global, temporal, true);
+  lazy(proto, to_instant, false);
+  RunJS(env, R"JS(
+    const descriptor = Object.getOwnPropertyDescriptor;
+    const getTime = Date.prototype.getTime;
+    const get = WeakMap.prototype.get;
+    const set = WeakMap.prototype.set;
+    const define = Object.defineProperty;
+    const bigint = BigInt;
+    const fail = () => { throw Error("late intrinsic lookup"); };
+    try {
+      Date.prototype.getTime = WeakMap.prototype.get = WeakMap.prototype.set = fail;
+      Object.defineProperty = globalThis.BigInt = fail;
+      const first = new Date(123).toTemporalInstant();
+      eq(first instanceof Temporal.Instant, true);
+      eq(first.epochMilliseconds, 123);
+      eq(new Temporal.Instant("123").epochNanoseconds, 123n);
+    } finally {
+      Date.prototype.getTime = getTime;
+      WeakMap.prototype.get = get;
+      WeakMap.prototype.set = set;
+      Object.defineProperty = define;
+      globalThis.BigInt = bigint;
+    }
+    const P = Temporal.PlainDate;
+    const year = descriptor(P.prototype, "year").get;
+    for (const fn of [P, P.from, P.prototype.add, year, Temporal.Now.instant, Date.prototype.toTemporalInstant]) {
+      eq(Function.prototype.toString.call(fn).includes("[native code]"), true);
+      if (fn !== P) throws(TypeError, () => Reflect.construct(fn, []));
+    }
+    throws(TypeError, () => P.call(Function, 2025, 3, 1));
+    eq(P.length, 3);
+    eq(P.from.length, 1);
+    eq(year.name, "get year");
+    eq(descriptor(P, "prototype").writable, false);
+    eq(descriptor(Temporal, "PlainDate").enumerable, false);
+    eq(descriptor(P.prototype, "year").configurable, true);
+    eq(year.call(new P(2025, 3, 1)), 2025);
+    throws(TypeError, () => year.call(new T.PlainDate(2025, 3, 1)));
+    const marker = {};
+    const newTarget = Object.defineProperty(function() {}.bind(), "prototype", {
+      get() { throw marker; }
+    });
+    let caught;
+    try { Reflect.construct(P, [2025, 3, 1], newTarget); } catch (e) { caught = e; }
+    eq(caught, marker);
+  )JS");
+  lazy(global, temporal, false);
+}
+
+TEST_F(TemporalTest, CapturesSurviveBorrowingAndAllowCollection) {
+  napi_handle_scope handles = nullptr;
+  ASSERT_EQ(napi_open_handle_scope(env, &handles), napi_ok);
+  napi_value global, ns;
+  ASSERT_EQ(napi_get_global(env, &global), napi_ok);
+  ASSERT_EQ(napi_temporal_create(env, &ns), napi_ok);
+  napi_ref weak;
+  ASSERT_EQ(napi_create_reference(env, ns, 0, &weak), napi_ok);
+  ASSERT_EQ(napi_set_named_property(env, global, "temporary", ns), napi_ok);
+  RunJS(env, R"JS(
+    globalThis.borrowed = temporary.PlainDate.from;
+    delete globalThis.temporary;
+  )JS");
+  ASSERT_EQ(napi_close_handle_scope(env, handles), napi_ok);
+  ASSERT_EQ(unofficial_napi_collect_garbage(env), napi_ok);
+  RunJS(env, R"JS(
+    const d = borrowed("2024-02-29");
+    eq(d.add({years: 1}).toString(), "2025-02-28");
+    eq(d instanceof T.PlainDate, false);
+    delete globalThis.borrowed;
+  )JS");
+  ASSERT_EQ(unofficial_napi_collect_garbage(env), napi_ok);
+  napi_value collected = nullptr;
+  ASSERT_EQ(napi_get_reference_value(env, weak, &collected), napi_ok);
+  EXPECT_EQ(collected, nullptr);
+  ASSERT_EQ(napi_delete_reference(env, weak), napi_ok);
+}
+
+TEST_F(TemporalTest, SandboxedRealm) {
+  unofficial_napi_realm_options options;
+  unofficial_napi_realm_options_init(&options);
+  ASSERT_EQ(napi_create_object(env, &options.sandbox_or_null), napi_ok);
+  unofficial_napi_realm realm = nullptr;
+  ASSERT_EQ(unofficial_napi_create_realm(env, &options, &realm, nullptr), napi_ok);
+  unofficial_napi_realm_scope entered = 0;
+  ASSERT_EQ(unofficial_napi_enter_realm(env, realm, &entered), napi_ok);
+  RunJS(env, "delete globalThis.Temporal; delete Date.prototype.toTemporalInstant;");
+  EXPECT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  RunJS(env, R"JS(
+    eq(Object.getPrototypeOf(Temporal), Object.prototype);
+    eq(new Date(0).toTemporalInstant() instanceof Temporal.Instant, true);
+  )JS");
+  EXPECT_EQ(unofficial_napi_leave_realm(env, entered), napi_ok);
+}
+
 TEST_F(TemporalTest, Instant) {
   RunJS(env, R"JS(
     const a = new T.Instant(-123456789012345678901n);
@@ -191,6 +389,24 @@ TEST_F(TemporalTest, DurationAndNow) {
   )JS");
 }
 
+#ifndef _WIN32
+TEST_F(TemporalTest, LocalTimeZone) {
+  const char* tz = std::getenv("TZ");
+  const bool had_tz = tz != nullptr;
+  const std::string saved = tz ? tz : "";
+  setenv("TZ", "Asia/Tokyo", 1);
+  RunJS(env, R"JS(
+    eq(T.Now.timeZoneId(), "Asia/Tokyo");
+    eq(T.Now.zonedDateTimeISO().offset, "+09:00");
+    eq(T.Now.zonedDateTimeISO("UTC").timeZoneId, "UTC");
+  )JS");
+  setenv("TZ", "Invalid/Zone", 1);
+  RunJS(env, R"JS(eq(T.Now.timeZoneId(), "UTC");)JS");
+  if (had_tz) setenv("TZ", saved.c_str(), 1);
+  else unsetenv("TZ");
+}
+#endif
+
 TEST_F(TemporalTest, PrivateSlotsAndExceptions) {
   RunJS(env, R"JS(
     class Sub extends T.PlainDate {}
@@ -232,6 +448,32 @@ TEST_F(TemporalTest, ParsingAndCoercion) {
   )JS");
 }
 
+TEST_F(TemporalTest, NativeFieldConversions) {
+  RunJS(env, R"JS(
+    for (const type of [T.PlainDateTime, T.ZonedDateTime]) {
+      const fields = { year: 2024, month: 1, hour: 25, timeZone: "UTC" };
+      throws(TypeError, () => type.from(fields, { overflow: "reject" }));
+      fields.day = 1;
+      throws(RangeError, () => type.from(fields, { overflow: "reject" }));
+      eq(type.from(fields).hour, 23);
+    }
+
+    // A nested call during option conversion must leave the outer fields intact.
+    const outer = T.PlainDate.from({ year: 2024, monthCode: "M02", day: 29 }, {
+      get overflow() {
+        eq(T.PlainDate.from({ year: 2023, monthCode: "M03", day: 1 }).month, 3);
+        return "reject";
+      }
+    });
+    eq(outer.toString(), "2024-02-29");
+
+    // These units exceed int64 but remain valid Temporal duration components.
+    const ns = 2 ** 70;
+    eq(T.Duration.from({ nanoseconds: ns }).nanoseconds, ns);
+    eq(new T.Duration(0, 0, 0, 0, 0, 0, 0, 0, 0, -ns).nanoseconds, -ns);
+  )JS");
+}
+
 TEST_F(TemporalTest, RealmAndCollection) {
   RunJS(env, "globalThis.Temporal = 123;");
   napi_handle_scope handles = nullptr;
@@ -245,6 +487,10 @@ TEST_F(TemporalTest, RealmAndCollection) {
   RunJS(env, R"JS(
     eq(typeof globalThis.T, "undefined");
     eq(Object.getPrototypeOf(Temporal), Object.prototype);
+    throws(SyntaxError, () => new Temporal.Instant("invalid"));
+    throws(TypeError, () => new Temporal.Instant(null));
+    throws(TypeError, () => new Temporal.Instant(4));
+    eq(new Temporal.Instant(true).epochNanoseconds, 1n);
     globalThis.keep = Temporal.PlainDate.from("2020-02-29");
     for (let i = 0; i < 500; ++i) keep.add({days: i});
     eq(new Date(0).toTemporalInstant() instanceof Temporal.Instant, true);
@@ -258,7 +504,7 @@ TEST_F(TemporalTest, RealmAndCollection) {
 }
 
 TEST_F(TemporalTest, FinalizedValuesCannotBeReadDuringRelease) {
-  // The instance data finalizer runs after the backing stores are released
+  // The instance data finalizer runs after the native values are released
   // but before the realm itself goes away.
   bool ran = false;
   auto after = [](napi_env env, void* data, void*) {

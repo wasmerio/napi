@@ -12,6 +12,35 @@
 
 namespace napi_extension
 {
+    // Intrinsics never consult replaceable global bindings. In sandboxed
+    // realms the actual global can differ from the object napi_get_global returns.
+    enum class intrinsic { global, to_primitive, to_string_tag };
+    napi_status get_intrinsic(napi_env env, intrinsic which, napi_value *result);
+    napi_status primitive_to_bigint(napi_env env, napi_value primitive, napi_value *result);
+
+    // Null handles mean absent. Accessors use JS undefined for a missing half.
+    struct own_descriptor
+    {
+        napi_value value;
+        napi_value getter;
+        napi_value setter;
+        napi_property_attributes attributes;
+    };
+    napi_status get_own_descriptor(napi_env env, napi_value object, napi_value key,
+                                   own_descriptor *out);
+    napi_status define_accessor(napi_env env, napi_value object, napi_value key,
+                                napi_value getter, napi_value setter, napi_property_attributes attributes);
+
+    // The engine traces the function's capture, including cycles. The callback
+    // receives this pair as its data for the duration of the call.
+    struct callback_capture
+    {
+        void *data;
+        napi_value value;
+    };
+    napi_status create_function(napi_env env, const char *name, int arity, bool constructor,
+                                napi_callback cb, void *data, napi_value capture, napi_value *result);
+
     // How an engine reaches memory the process cannot address (a WASIX
     // guest's shared WebAssembly.Memory lives in the host). Each returns 0,
     // or -1 on failure; wait returns 0 ("ok"), 1 ("not-equal"), 2
