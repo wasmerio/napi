@@ -27,7 +27,6 @@ extern "C" napi_status NAPI_CDECL node_api_set_prototype(napi_env env,
 #include <cstring>
 #include <mutex>
 #include <new>
-#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -825,8 +824,7 @@ extern "C"
     {
         if (!napi_util__::check_env(env) || value == nullptr || result_out == nullptr)
             return napi_invalid_arg;
-        // As a message would be: the payload holds its SharedArrayBuffers
-        // (which carry WebAssembly objects too) until they are read back.
+        // As a message would be: keep SharedArrayBuffers alive until readback.
         void *payload = nullptr;
         napi_status status = napi_serdes__::serialize_value(env, value, &payload);
         if (status != napi_ok)

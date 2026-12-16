@@ -8,8 +8,8 @@
 // Each engine answers these for the ArrayBuffer or SharedArrayBuffer
 // `buffer`. A buffer is remote when the process cannot address its bytes:
 // with QuickJS in a WASIX guest, the SharedArrayBuffer of a shared
-// WebAssembly.Memory lives in the host. Its info pointer only names it, and
-// its bytes are read and written through the engine. An engine whose
+// WebAssembly.Memory lives in the host. Raw access is refused and
+// a lease reads and writes through the engine. An engine whose
 // buffers are always addressable answers false.
 bool napi_engine_buffer_is_remote(napi_env env, napi_value buffer);
 bool napi_engine_buffer_read(napi_env env, napi_value buffer, size_t offset,

@@ -14,7 +14,7 @@
 #include "internal/napi_setter_callback_info.h"
 #include "internal/unofficial_napi_bridge.h"
 #include "napi_engine_buffer.h"
-#include "napi_webassembly_engine.h"
+#include "napi_extension.h"
 #include "node_api_types.h"
 #include "unofficial_napi_error_utils.h"
 
@@ -4044,9 +4044,8 @@ bool napi_engine_buffer_write(napi_env, napi_value, size_t, const void *,
   return false;
 }
 
-// V8 has its own WebAssembly, so the WebAssembly extension links here but
-// keeps no state: napi_webassembly_install leaves V8's WebAssembly in place.
-namespace napi_webassembly_engine {
+// V8 currently declines optional provider extensions.
+namespace napi_extension {
 napi_status create_shared_buffer(napi_env env, void *data, size_t,
                                  napi_finalize finalize_cb, void *hint,
                                  napi_value *) {
@@ -4061,8 +4060,7 @@ napi_status create_remote_shared_buffer(napi_env env, void *identity, size_t,
   return napi_generic_failure;
 }
 void *shared_buffer_data(napi_env, napi_value, size_t *) { return nullptr; }
-bool set_state(napi_env, void *, void (*)(void *), const message_hooks *) {
-  return false;
-}
-void *get_state(napi_env) { return nullptr; }
-}  // namespace napi_webassembly_engine
+bool set_state(napi_env, const descriptor *, void *) { return false; }
+void *get_state(napi_env, const descriptor *) { return nullptr; }
+container classify(napi_env, napi_value) { return container::leaf; }
+}  // namespace napi_extension

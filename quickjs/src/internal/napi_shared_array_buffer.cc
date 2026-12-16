@@ -23,7 +23,7 @@ namespace quickjs::detail
             size_t ref_count = 0;
             std::vector<ExternalOwner> owners;
             // Set for memory the process cannot address.
-            const napi_webassembly_engine::remote_memory_ops *ops = nullptr;
+            const napi_extension::remote_memory_ops *ops = nullptr;
             void *callback_hint = nullptr;
         };
 
@@ -167,7 +167,7 @@ namespace quickjs::detail
     bool napi_shared_array_buffer__::register_remote(
         napi_env env,
         void *ptr,
-        const napi_webassembly_engine::remote_memory_ops *ops,
+        const napi_extension::remote_memory_ops *ops,
         napi_finalize finalize_cb,
         void *hint)
     {
@@ -237,7 +237,7 @@ namespace quickjs::detail
     int napi_shared_array_buffer__::read_host(void *, void *ptr, size_t offset,
                                                void *destination, size_t length)
     {
-        decltype(napi_webassembly_engine::remote_memory_ops::read) callback = nullptr;
+        decltype(napi_extension::remote_memory_ops::read) callback = nullptr;
         void *hint = nullptr;
         {
             std::lock_guard<std::mutex> lock(g_external_backings_mutex);
@@ -253,7 +253,7 @@ namespace quickjs::detail
     int napi_shared_array_buffer__::write_host(void *, void *ptr, size_t offset,
                                                 const void *source, size_t length)
     {
-        decltype(napi_webassembly_engine::remote_memory_ops::write) callback = nullptr;
+        decltype(napi_extension::remote_memory_ops::write) callback = nullptr;
         void *hint = nullptr;
         {
             std::lock_guard<std::mutex> lock(g_external_backings_mutex);
@@ -270,7 +270,7 @@ namespace quickjs::detail
         void *, void *ptr, size_t offset, int operation, int width,
         uint64_t value, uint64_t replacement, uint64_t *result)
     {
-        decltype(napi_webassembly_engine::remote_memory_ops::atomic) callback = nullptr;
+        decltype(napi_extension::remote_memory_ops::atomic) callback = nullptr;
         void *hint = nullptr;
         {
             std::lock_guard<std::mutex> lock(g_external_backings_mutex);
@@ -289,7 +289,7 @@ namespace quickjs::detail
         void *, void *ptr, size_t offset, int width, int64_t expected,
         int64_t timeout_nanos)
     {
-        decltype(napi_webassembly_engine::remote_memory_ops::wait) callback = nullptr;
+        decltype(napi_extension::remote_memory_ops::wait) callback = nullptr;
         void *hint = nullptr;
         {
             std::lock_guard<std::mutex> lock(g_external_backings_mutex);
@@ -306,7 +306,7 @@ namespace quickjs::detail
     int napi_shared_array_buffer__::notify_host(void *, void *ptr,
                                                  size_t offset, uint32_t count)
     {
-        decltype(napi_webassembly_engine::remote_memory_ops::notify) callback = nullptr;
+        decltype(napi_extension::remote_memory_ops::notify) callback = nullptr;
         void *hint = nullptr;
         {
             std::lock_guard<std::mutex> lock(g_external_backings_mutex);

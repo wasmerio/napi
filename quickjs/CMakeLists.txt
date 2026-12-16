@@ -71,6 +71,7 @@ add_library(napi_quickjs STATIC
   src/internal/napi_deferred.cc
   src/internal/napi_env.cc
   src/internal/napi_env_cleanup_hook.cc
+  src/internal/napi_extension.cc
   src/internal/napi_external.cc
   src/internal/napi_external_backing_store_hint.cc
   src/internal/napi_function.cc
@@ -84,8 +85,6 @@ add_library(napi_quickjs STATIC
   src/internal/napi_shared_array_buffer.cc
   src/internal/napi_util.cc
   src/internal/napi_value.cc
-  src/internal/napi_webassembly_engine.cc
-  src/internal/napi_webassembly_message.cc
   src/unofficial_napi.cc
 )
 if(NAPI_ENABLE_LIFETIME_TRACKER)

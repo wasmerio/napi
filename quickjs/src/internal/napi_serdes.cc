@@ -4,12 +4,13 @@
 #include "internal/napi_shared_array_buffer.h"
 #include "internal/napi_util.h"
 #include "internal/napi_value.h"
-#include "internal/napi_webassembly_message.h"
+#include "napi_extension.h"
 #include "node_api.h"
 
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <utility>
 #include <vector>
 
 namespace quickjs::detail
@@ -31,8 +32,7 @@ namespace quickjs::detail
         size_t sab_tab_len = 0;
         uint8_t **sab_tab = nullptr;
         uint8_t *bytes = nullptr;
-        // Written as napi_webassembly_message__'s envelope.
-        bool webassembly = false;
+        std::vector<const napi_extension::descriptor *> decoders;
     };
 
     // Brief: ReadBytesFromArrayBufferLike belongs to the serdes compatibility layer.
@@ -68,6 +68,15 @@ namespace quickjs::detail
         napi_view_layout__ layout;
         if (env->view_layout(input, &layout))
         {
+            if (layout.remote)
+            {
+                bytes_out->resize(layout.byte_length);
+                const bool ok = layout.byte_length == 0 ||
+                    JS_HostReadArrayBuffer(ctx, layout.buffer, layout.byte_offset,
+                                           bytes_out->data(), layout.byte_length) == 0;
+                JS_FreeValue(ctx, layout.buffer);
+                return ok;
+            }
             JS_FreeValue(ctx, layout.buffer);
             if (layout.byte_length == 0)
                 bytes_out->clear();
@@ -681,26 +690,31 @@ namespace quickjs::detail
         if (!napi_util__::check_env(env) || value == nullptr || payload_out == nullptr)
             return napi_invalid_arg;
         JSContext *ctx = napi_util__::context(env);
-        // A message that reaches napi's WebAssembly objects is written as an
-        // envelope, which holds the carriers' buffers until the payload does.
-        JSValue envelope = JS_UNDEFINED;
-        napi_status wrap_status =
-            napi_webassembly_message__::wrap(env, napi_quickjs_value_inner(env, value), &envelope);
-        if (wrap_status != napi_ok)
-            return wrap_status;
-        struct envelope_guard
+        // Hooks may enter JS and register more extensions. Only process
+        // those present at the start and never retain a vector iterator.
+        std::vector<const napi_extension::descriptor *> decoders;
+        const size_t count = env->extensions().size();
+        for (size_t i = 0; i < count; ++i)
         {
-            JSContext *ctx;
-            JSValue value;
-            ~envelope_guard() { JS_FreeValue(ctx, value); }
-        } envelope_holder{ctx, envelope};
-        const bool webassembly = !JS_IsUndefined(envelope);
+            const auto entry = env->extensions()[i];
+            if (!entry.key->serialize)
+                continue;
+            napi_value replacement = nullptr;
+            bool needs_decode = false;
+            napi_status status = entry.key->serialize(env, entry.state, value,
+                                                       &replacement, &needs_decode);
+            if (status != napi_ok)
+                return status;
+            if (replacement)
+                value = replacement;
+            if (needs_decode)
+                decoders.push_back(entry.key);
+        }
         size_t size = 0;
         JSSABTab sab_tab{};
         uint8_t *bytes = JS_WriteObject2(ctx,
                                          &size,
-                                         webassembly ? envelope
-                                                     : napi_quickjs_value_inner(env, value),
+                                         napi_quickjs_value_inner(env, value),
                                          JS_WRITE_OBJ_SAB | JS_WRITE_OBJ_REFERENCE,
                                          &sab_tab);
         if (bytes == nullptr)
@@ -713,7 +727,7 @@ namespace quickjs::detail
             return napi_generic_failure;
         }
         payload->length = size;
-        payload->webassembly = webassembly;
+        payload->decoders = std::move(decoders);
         payload->sab_tab_len = 0;
         payload->sab_tab = nullptr;
         payload->bytes = nullptr;
@@ -767,13 +781,29 @@ namespace quickjs::detail
         js_free(napi_util__::context(env), sab_tab.tab);
         if (JS_IsException(value))
             return napi_pending_exception;
-        if (serialized->webassembly)
+        napi_value output = nullptr;
+        napi_status status = napi_util__::wrap_owned(env, value, &output);
+        if (status != napi_ok)
+            return status;
+        const auto &decoders = serialized->decoders;
+        for (auto it = decoders.rbegin(); it != decoders.rend(); ++it)
         {
-            napi_status status = napi_webassembly_message__::unwrap(env, value, &value);
+            void *state = env->extension_state(*it);
+            if (!state)
+            {
+                status = napi_throw_type_error(env, nullptr, "Missing message extension");
+                return status == napi_ok ? napi_pending_exception : status;
+            }
+            napi_value decoded = nullptr;
+            status = (*it)->deserialize(env, state, output, &decoded);
             if (status != napi_ok)
                 return status;
+            if (!decoded)
+                return napi_generic_failure;
+            output = decoded;
         }
-        return napi_util__::wrap_owned(env, value, result_out);
+        *result_out = output;
+        return napi_ok;
     }
 
     void napi_serdes__::release_serialized_value(void *payload)

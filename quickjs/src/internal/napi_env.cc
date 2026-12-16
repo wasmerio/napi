@@ -513,7 +513,11 @@ bool napi_env__::view_layout(JSValueConst view, napi_view_layout__ *layout) cons
     {
       layout->byte_offset = static_cast<size_t>(offset);
       layout->byte_length = static_cast<size_t>(length);
-      layout->data += layout->byte_offset;
+      layout->remote = JS_IsHostArrayBuffer(context_, layout->buffer);
+      if (layout->remote)
+        layout->data = nullptr;
+      else
+        layout->data += layout->byte_offset;
     }
   }
   else
@@ -827,39 +831,39 @@ void napi_env__::set_instance_data(void *data, napi_finalize finalize_cb, void *
   instance_data_finalize_hint_ = finalize_hint;
 }
 
-bool napi_env__::set_webassembly_state(void *state, void (*destroy)(void *state),
-                                       const napi_webassembly_engine::message_hooks *hooks)
+bool napi_env__::register_extension(const napi_extension::descriptor *key, void *state)
 {
-  if (webassembly_state_ != nullptr || state == nullptr)
+  if (!key || !state || extension_state(key) || !key->destroy ||
+      (key->serialize && !key->deserialize))
     return false;
-  // A cleanup hook, so the state goes before the release finalizes the
-  // WebAssembly objects still alive, which then no longer reach it.
+  if (plain_object_class_ == 0)
+  {
+    JSValue object = JS_NewObject(context());
+    if (JS_IsException(object))
+      return false;
+    plain_object_class_ = JS_GetClassID(object);
+    JS_FreeValue(context(), object);
+  }
+  // Each hook pops its own entry in LIFO cleanup order. Unregister before
+  // destroying state, since destruction may run finalizers.
   const napi_cleanup_hook hook = [](void *arg) {
-    auto *env = static_cast<napi_env__ *>(arg);
-    void *owned = env->webassembly_state_;
-    auto *destroy_state = env->webassembly_state_destroy_;
-    env->webassembly_state_ = nullptr;
-    env->webassembly_state_destroy_ = nullptr;
-    env->webassembly_message_hooks_ = nullptr;
-    if (owned != nullptr && destroy_state != nullptr)
-      destroy_state(owned);
+    auto &entries = static_cast<napi_env__ *>(arg)->extensions_;
+    const auto entry = entries.back();
+    entries.pop_back();
+    entry.key->destroy(entry.state);
   };
   if (add_cleanup_hook(hook, this) != napi_ok)
     return false;
-  webassembly_state_ = state;
-  webassembly_state_destroy_ = destroy;
-  webassembly_message_hooks_ = hooks;
+  extensions_.push_back({key, state});
   return true;
 }
 
-void *napi_env__::webassembly_state() const
+void *napi_env__::extension_state(const napi_extension::descriptor *key) const
 {
-  return webassembly_state_;
-}
-
-const napi_webassembly_engine::message_hooks *napi_env__::webassembly_message_hooks() const
-{
-  return webassembly_message_hooks_;
+  for (const auto &entry : extensions_)
+    if (entry.key == key)
+      return entry.state;
+  return nullptr;
 }
 
 napi_status napi_env__::add_cleanup_hook(napi_cleanup_hook hook, void *arg)

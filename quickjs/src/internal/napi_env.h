@@ -2,12 +2,6 @@
 #define NAPI_QUICKJS_ENV_H_
 
 #include "../../../include/js_native_api.h"
-
-namespace napi_webassembly_engine
-{
-  struct message_hooks;
-}
-
 #include "../../../include/node_api_types.h"
 #include "../../../include/unofficial_napi.h"
 #include "napi_agent.h"
@@ -16,6 +10,7 @@ namespace napi_webassembly_engine
 #include "napi_contextify.h"
 #include "napi_deferred.h"
 #include "napi_env_cleanup_hook.h"
+#include "napi_extension.h"
 #include "napi_external_backing_store_hint.h"
 #include "napi_module_wrap.h"
 #include "napi_promises.h"
@@ -41,8 +36,9 @@ struct napi_runtime_interrupts__;
 struct napi_view_layout__
 {
   JSValue buffer = JS_UNDEFINED;
-  // Null when the buffer is detached.
+  // Null when detached or when only the host can address the bytes.
   uint8_t *data = nullptr;
+  bool remote = false;
   size_t byte_offset = 0;
   size_t byte_length = 0;
 };
@@ -201,14 +197,14 @@ struct napi_env__
   bool attach_embedder_hooks(const unofficial_napi_env_hooks &hooks);
   // unofficial_napi_set_env_cleanup_callback: false if another is set.
   bool set_embedder_cleanup(unofficial_napi_env_cleanup_callback callback, void *data);
-  // The WebAssembly extension's state (extensions/webassembly), destroyed by
-  // `destroy` as the env's cleanup hooks run at its release, and the hooks
-  // the env's messages use. False if set.
-  bool set_webassembly_state(void *state, void (*destroy)(void *state),
-                             const napi_webassembly_engine::message_hooks *hooks);
-  void *webassembly_state() const;
-  // Null until the extension has a state in this env.
-  const napi_webassembly_engine::message_hooks *webassembly_message_hooks() const;
+  struct extension_entry {
+    const napi_extension::descriptor *key;
+    void *state;
+  };
+  bool register_extension(const napi_extension::descriptor *key, void *state);
+  void *extension_state(const napi_extension::descriptor *key) const;
+  const std::vector<extension_entry> &extensions() const { return extensions_; }
+  JSClassID plain_object_class() const { return plain_object_class_; }
 
   // At release: drops the exception a hook or finalizer left pending.
   void drop_finalizer_exception();
@@ -275,9 +271,8 @@ private:
   // The embedder's part of the release.
   unofficial_napi_env_cleanup_callback embedder_cleanup_callback_ = nullptr;
   void *embedder_cleanup_data_ = nullptr;
-  void *webassembly_state_ = nullptr;
-  void (*webassembly_state_destroy_)(void *state) = nullptr;
-  const napi_webassembly_engine::message_hooks *webassembly_message_hooks_ = nullptr;
+  std::vector<extension_entry> extensions_;
+  JSClassID plain_object_class_ = 0;
 
   // Hints whose finalizers have yet to run, the most recent first. Declared
   // before the hints' allocator, so it is destroyed after every hint.

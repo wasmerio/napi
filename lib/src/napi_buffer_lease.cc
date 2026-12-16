@@ -40,9 +40,8 @@ size_t TypedArrayElementSize(napi_typedarray_type type) {
 }
 
 // The bytes of `value`, and the ArrayBuffer they are in, at `buffer_offset`.
-napi_status GetLeaseByteView(napi_env env, napi_value value, uint8_t **data,
-                             size_t *length, napi_value *buffer,
-                             size_t *buffer_offset) {
+napi_status GetLeaseByteView(napi_env env, napi_value value, size_t *length,
+                             napi_value *buffer, size_t *buffer_offset) {
   *buffer = value;
   *buffer_offset = 0;
   bool matches = false;
@@ -52,11 +51,10 @@ napi_status GetLeaseByteView(napi_env env, napi_value value, uint8_t **data,
   if (matches) {
     napi_typedarray_type type;
     size_t element_length = 0;
-    void *raw_data = nullptr;
     napi_value arraybuffer;
     size_t byte_offset = 0;
     status = napi_get_typedarray_info(env, value, &type, &element_length,
-                                      &raw_data, &arraybuffer, &byte_offset);
+                                      nullptr, &arraybuffer, &byte_offset);
     if (status != napi_ok)
       return status;
     *buffer = arraybuffer;
@@ -64,7 +62,6 @@ napi_status GetLeaseByteView(napi_env env, napi_value value, uint8_t **data,
     const size_t element_size = TypedArrayElementSize(type);
     if (element_length > SIZE_MAX / element_size)
       return napi_invalid_arg;
-    *data = static_cast<uint8_t *>(raw_data);
     *length = element_length * element_size;
     return napi_ok;
   }
@@ -73,14 +70,14 @@ napi_status GetLeaseByteView(napi_env env, napi_value value, uint8_t **data,
   if (status != napi_ok)
     return status;
   if (matches) {
-    void *raw_data = nullptr;
     napi_value arraybuffer;
     size_t byte_offset = 0;
-    status = napi_get_dataview_info(env, value, length, &raw_data, &arraybuffer,
+    status = napi_get_dataview_info(env, value, length, nullptr, &arraybuffer,
                                     &byte_offset);
-    *data = static_cast<uint8_t *>(raw_data);
-    *buffer = arraybuffer;
-    *buffer_offset = byte_offset;
+    if (status == napi_ok) {
+      *buffer = arraybuffer;
+      *buffer_offset = byte_offset;
+    }
     return status;
   }
 
@@ -90,8 +87,7 @@ napi_status GetLeaseByteView(napi_env env, napi_value value, uint8_t **data,
   // napi_get_arraybuffer_info also accepts SharedArrayBuffer. Standard N-API
   // has no non-experimental SharedArrayBuffer predicate, so let the byte-view
   // operation perform the final validation.
-  return napi_get_arraybuffer_info(env, value, reinterpret_cast<void **>(data),
-                                   length);
+  return napi_get_arraybuffer_info(env, value, nullptr, length);
 }
 
 } // namespace
@@ -108,12 +104,12 @@ napi_status NAPI_CDECL unofficial_napi_acquire_buffer_lease(
     return napi_invalid_arg;
   }
 
-  uint8_t *base = nullptr;
+  void *base = nullptr;
   size_t length = 0;
   napi_value buffer = nullptr;
   size_t buffer_offset = 0;
   napi_status status =
-      GetLeaseByteView(env, value, &base, &length, &buffer, &buffer_offset);
+      GetLeaseByteView(env, value, &length, &buffer, &buffer_offset);
   if (status != napi_ok)
     return status;
   if (byte_offset > length || byte_length > length - byte_offset) {
@@ -123,7 +119,15 @@ napi_status NAPI_CDECL unofficial_napi_acquire_buffer_lease(
   auto *lease = new (std::nothrow) unofficial_napi_buffer_lease__;
   if (lease == nullptr)
     return napi_generic_failure;
-  if (byte_length != 0 && napi_engine_buffer_is_remote(env, buffer)) {
+  // Never ask for a pointer to remote storage, even for a zero-byte
+  // lease. Public raw-data APIs deliberately reject that request.
+  if (!napi_engine_buffer_is_remote(env, buffer)) {
+    status = napi_get_arraybuffer_info(env, buffer, &base, nullptr);
+    if (status != napi_ok) {
+      delete lease;
+      return status;
+    }
+  } else if (byte_length != 0) {
     lease->copy.reset(new (std::nothrow) uint8_t[byte_length]);
     lease->remote_offset = buffer_offset + byte_offset;
     lease->length = byte_length;
@@ -159,7 +163,9 @@ napi_status NAPI_CDECL unofficial_napi_acquire_buffer_lease(
   if (lease->copy != nullptr)
     *data_out = lease->copy.get();
   else
-    *data_out = base == nullptr ? nullptr : base + byte_offset;
+    *data_out = base == nullptr ? nullptr
+                                : static_cast<uint8_t *>(base) + buffer_offset +
+                                      byte_offset;
   return napi_ok;
 }
 

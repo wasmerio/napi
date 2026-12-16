@@ -68,57 +68,71 @@ whose engine has its own WebAssembly, `napi_webassembly_create` fails with
 
 ## How it fits a provider
 
-The extension needs a few things N-API cannot express. The provider
-defines them in the `napi_webassembly_engine` namespace of
-`lib/src/napi_webassembly_engine.h`, which is internal to napi. QuickJS
-defines them in `quickjs/src/internal/napi_webassembly_engine.cc`; V8
-defines them to fail.
+The extension uses the internal services in
+[`lib/src/napi_extension.h`](../lib/src/napi_extension.h). QuickJS
+implements them in [`napi_extension.cc`](../quickjs/src/internal/napi_extension.cc).
+V8 declines registration and keeps its native WebAssembly.
 
-- `create_shared_buffer`: a SharedArrayBuffer over a shared memory's
-  storage, which the Wasm engine owns. It also carries a `Module` or a
-  shared `Memory` in a message (below).
-- `create_remote_shared_buffer`: a SharedArrayBuffer whose bytes the process
-  cannot address. In a WASIX guest a shared memory lives in the host, so
-  every typed array, DataView and `Atomics` access goes through read, write,
-  atomic, wait and notify callbacks. The QuickJS fork has the hooks for this
-  (`JSSharedArrayBufferFunctions.sab_read` and the rest).
-- `set_state` / `get_state`: the extension's state in an environment. The
-  environment destroys it as it is released, with its cleanup hooks, before
-  it finalizes the values still alive. `set_state` also hands the provider
-  the extension's `message_hooks`, so the provider never calls the extension
-  directly and a host without the extension links the provider alone.
+- `create_shared_buffer` exposes externally owned storage. A message also
+  uses this operation to retain a shared Wasm module or memory handle.
+- `create_remote_shared_buffer` represents storage the process cannot
+  address. For a WASIX guest, QuickJS forwards reads, writes, atomics,
+  waits and notifications to the host.
+- `set_state` registers a static extension descriptor with an environment.
+  Each descriptor has independent state, optional message hooks and a
+  cleanup function. `get_state` looks up the receiving environment's state.
+  The provider releases registrations in reverse order during cleanup.
 
 ### Messages
 
-A `WebAssembly.Module` or a shared `WebAssembly.Memory` is carried as a
-SharedArrayBuffer that holds the Wasm engine's shared handle
-(`wasm_module_share`, `wasm_memory_share`). The receiving environment makes
-a new object from it (`wasm_module_obtain`, `wasm_memory_obtain`). This is
-what V8's ValueSerializer does for its own WebAssembly objects.
+QuickJS invokes registered serializers in order, then writes their result
+with its native serializer. A hook can pass the value through, supply an
+ordinary snapshot, or ask for its decoder to run on receipt. In-process
+messages retain only the static descriptor keys for requested decoders.
+The receiving environment runs those decoders in reverse order. It rejects
+messages requiring an unregistered extension. Ordinary messages can still
+go to an environment without WebAssembly.
 
-QuickJS's serializer has no such delegate, so the provider does the work
-around it (`quickjs/src/internal/napi_webassembly_message.cc`), only in an
-environment that has made such an object. If the message reaches one, the
-provider copies the message's arrays, plain objects, Maps and Sets, with
-each WebAssembly object replaced by an empty placeholder object. It writes
-`[copy, placeholders, carriers]` in the message's place and marks the
-payload. `JS_WRITE_OBJ_REFERENCE` keeps the placeholders' identity. The
-reader rebuilds each object from its carrier and puts it in its
-placeholder's place. A message with no WebAssembly object is written as it
-is.
+The [WebAssembly codec](../extensions/webassembly/src/message.h) owns the
+graph walk and message format. It snapshots arrays, objects, Maps and Sets,
+reading each indexed getter once. A Module or shared Memory becomes a
+placeholder paired with a SharedArrayBuffer carrying its shared handle.
+The receiver rebuilds one object per placeholder, preserving aliases and
+cycles. A non-shared Memory raises `DataCloneError`.
+
+### Memory identity and growth
+
+An external ArrayBuffer keeps the original Wasm memory handle alive even
+when its Memory wrapper has been collected. Non-shared buffers detach on
+successful `grow(0)` and on growth during a call or start function. Shared
+buffers retain their original length. Re-exporting imported memory returns
+the original JS object. The [export index reader](../extensions/webassembly/src/memory_exports.h)
+retains memory indices from the validated module, including across messages.
+WASIX can issue separate handles for the same underlying memory.
 
 ## Buffers the process cannot address
 
-`unofficial_napi_acquire_buffer_lease` works for such a buffer: it copies the
-leased range in when it is acquired and writes it back when a writable lease
-is released modified. The provider answers `napi_engine_buffer_is_remote`,
-`napi_engine_buffer_read` and `napi_engine_buffer_write`
-(`lib/src/napi_engine_buffer.h`); V8 answers that no buffer is remote. A host
-that reads or writes a WebAssembly memory (Edge.js's `node:wasi`) leases each
-range, and the same code works natively and in a WASIX guest.
+Native consumers can query lengths and offsets without requesting a data
+pointer. For a remote backing store, requesting a pointer from the
+ArrayBuffer, TypedArray, DataView or Buffer info APIs returns
+`napi_generic_failure` and clears the pointer.
+
+Use `unofficial_napi_acquire_buffer_lease` for an exact range. Read and
+read-write leases copy bytes on acquisition. A modified writable lease
+publishes the range on release. Offsets are relative to the supplied view.
 
 ## Tests
 
-No native Wasmer release has the shared-memory C API yet
-(`wasm_memory_share` and the rest), so the extension cannot link natively
-today. Edge.js exercises it in its WASIX build under napi's runner.
+The QuickJS provider tests exercise extension registration, hook order and
+remote storage even with WebAssembly disabled. To also run the WebAssembly
+fixtures, configure a native QuickJS host as above using a Wasmer development
+build that includes `wasm_memory_share`, `wasm_memory_obtain` and the shared
+memory type APIs. With both targets enabled, run
+
+```sh
+cmake --build build --target napi_quickjs_test_extension_hooks napi_quickjs_test_webassembly
+ctest --test-dir build -R '_test_(extension_hooks|webassembly)\.' --output-on-failure
+```
+
+The fixtures cover exported function signatures, memory lifetimes, growth,
+re-exports, structured cloning and messages across environments.

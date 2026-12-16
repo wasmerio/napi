@@ -16,7 +16,7 @@ target_compile_features(napi_webassembly PRIVATE cxx_std_17)
 target_include_directories(napi_webassembly
   PUBLIC "${_napi_webassembly_root}/include"
   PRIVATE "${_napi_webassembly_root}/lib/src")
-# The provider defines napi_* and napi_webassembly_engine::* in the same
+# The provider defines napi_* and napi_extension::* in the same
 # link, as it does for any addon linked into the host.
 target_compile_definitions(napi_webassembly PRIVATE NAPI_EXTERN=)
 target_link_libraries(napi_webassembly PUBLIC ${NAPI_WEBASSEMBLY_C_API_TARGET})

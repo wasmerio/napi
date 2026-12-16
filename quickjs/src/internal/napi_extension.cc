@@ -1,13 +1,11 @@
-// What the WebAssembly extension (extensions/webassembly) needs from QuickJS
-// (lib/src/napi_webassembly_engine.h), and the engine's answers about remote
-// buffers (lib/src/napi_engine_buffer.h).
+// QuickJS implementation of the internal extension and buffer services.
 
 #include "internal/napi_env.h"
 #include "internal/napi_shared_array_buffer.h"
 #include "internal/napi_util.h"
 #include "internal/napi_value.h"
 #include "napi_engine_buffer.h"
-#include "napi_webassembly_engine.h"
+#include "napi_extension.h"
 
 #include <quickjs.h>
 
@@ -36,7 +34,7 @@ bool napi_engine_buffer_write(napi_env env, napi_value buffer, size_t offset,
                                    source, length) == 0;
 }
 
-namespace napi_webassembly_engine
+namespace napi_extension
 {
     using quickjs::detail::napi_shared_array_buffer__;
 
@@ -115,15 +113,24 @@ namespace napi_webassembly_engine
         return data;
     }
 
-    bool set_state(napi_env env, void *state, void (*destroy)(void *state),
-                   const message_hooks *hooks)
+    bool set_state(napi_env env, const descriptor *key, void *state)
     {
-        return napi_util__::check_env(env) && hooks != nullptr &&
-               env->set_webassembly_state(state, destroy, hooks);
+        return napi_util__::check_env(env) && env->register_extension(key, state);
     }
 
-    void *get_state(napi_env env)
+    void *get_state(napi_env env, const descriptor *key)
     {
-        return napi_util__::check_env(env) ? env->webassembly_state() : nullptr;
+        return napi_util__::check_env(env) ? env->extension_state(key) : nullptr;
+    }
+
+    container classify(napi_env env, napi_value value)
+    {
+        JSValueConst v = napi_quickjs_value_inner(env, value);
+        if (JS_IsArray(v)) return container::array;
+        if (JS_IsMap(v)) return container::map;
+        if (JS_IsSet(v)) return container::set;
+        if (JS_IsObject(v) && JS_GetClassID(v) == env->plain_object_class())
+            return container::object;
+        return container::leaf;
     }
 }

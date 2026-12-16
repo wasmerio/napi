@@ -1,9 +1,11 @@
 // The WebAssembly JS API over a Wasm C API, for engines without their own:
 // napi_webassembly_create and napi_webassembly_install (napi_webassembly.h).
-// What it needs from the provider is in napi_webassembly_engine.h.
+// What it needs from the provider is in napi_extension.h.
 
 #include "napi_webassembly.h"
-#include "napi_webassembly_engine.h"
+#include "memory_exports.h"
+#include "message.h"
+#include "napi_extension.h"
 
 #include "unofficial_napi.h"
 
@@ -14,6 +16,7 @@
 #include <limits>
 #include <new>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 // A WASIX guest imports the C API from its host, as napi's runner serves it.
@@ -88,6 +91,7 @@ struct WasmObjectBase {
 struct WasmModuleObject {
   WasmObjectBase base;
   wasm_module_t *module = nullptr;
+  std::vector<uint32_t> memory_exports;
 };
 
 struct WasmInstanceObject {
@@ -99,6 +103,10 @@ struct WasmInstanceObject {
 struct WasmMemoryObject {
   WasmObjectBase base;
   wasm_memory_t *memory = nullptr;
+  // The wrapper and each external ArrayBuffer own the SAME handle. In
+  // WASIX a copy has a different guest allocation. Keep tracking growth
+  // even if a typed array is all that is left of the JS wrapper.
+  size_t owners = 1;
   // Cached .buffer ArrayBuffer, detached (and re-minted on next access) when
   // the backing wasm memory grows/moves — mirroring the JS API's
   // detach-on-grow semantics that wasm-bindgen's view caching relies on.
@@ -134,6 +142,7 @@ struct WasmCloneBacking {
   uint32_t magic = kCloneBackingMagic;
   WasmObjectKind kind = WasmObjectKind::kModule;
   void *shared = nullptr;
+  std::vector<uint32_t> memory_exports;
 };
 
 struct HostMemoryBacking {
@@ -162,6 +171,8 @@ struct WasmState {
     live_memories.clear();
     DeleteRefIfPresent(env, &externref_values_ref);
     DeleteRefIfPresent(env, &pending_import_exception_ref);
+    DeleteRefIfPresent(env, &encode_ref);
+    DeleteRefIfPresent(env, &decode_ref);
     DeleteRefIfPresent(env, &webassembly_ref);
     DeleteRefIfPresent(env, &module_ctor_ref);
     DeleteRefIfPresent(env, &instance_ctor_ref);
@@ -196,6 +207,8 @@ struct WasmState {
   wasm_engine_t *engine = nullptr;
   wasm_store_t *store = nullptr;
   napi_ref webassembly_ref = nullptr;
+  napi_ref encode_ref = nullptr;
+  napi_ref decode_ref = nullptr;
   napi_ref module_ctor_ref = nullptr;
   napi_ref instance_ctor_ref = nullptr;
   napi_ref memory_ctor_ref = nullptr;
@@ -212,8 +225,6 @@ struct WasmState {
   // Live memory objects whose cached buffers must be revalidated at JS↔wasm
   // boundaries (wasm-internal memory.grow has no JS-side hook).
   std::vector<WasmMemoryObject *> live_memories;
-  // Whether a Module or shared Memory, which a message can carry, was made.
-  bool made_serializable = false;
 };
 
 struct ImportFuncData {
@@ -556,11 +567,12 @@ wasm_byte_vec_t BorrowedByteVec(const wasm_byte_t *data, size_t length) {
   return bytes;
 }
 
-WasmState *GetState(napi_env env) {
-  return static_cast<WasmState *>(napi_webassembly_engine::get_state(env));
-}
+extern const napi_extension::descriptor kExtension;
+bool InstallMessageCodec(WasmState *state);
 
-extern const napi_webassembly_engine::message_hooks kMessageHooks;
+WasmState *GetState(napi_env env) {
+  return static_cast<WasmState *>(napi_extension::get_state(env, &kExtension));
+}
 
 // The env's state, made on first use. `refused` is set when the provider
 // cannot keep one: its engine has its own WebAssembly.
@@ -575,9 +587,7 @@ WasmState *EnsureState(napi_env env, std::string *error_out,
     delete state;
     return nullptr;
   }
-  if (!napi_webassembly_engine::set_state(
-          env, state, [](void *data) { delete static_cast<WasmState *>(data); },
-          &kMessageHooks)) {
+  if (!napi_extension::set_state(env, &kExtension, state)) {
     delete state;
     if (refused != nullptr)
       *refused = true;
@@ -868,7 +878,7 @@ napi_value RefToJs(WasmState *state, wasm_ref_t *ref) {
   return out;
 }
 
-void RefreshMemoryView(WasmMemoryObject *object) {
+void RefreshMemoryView(WasmMemoryObject *object, bool grew = false) {
   if (object == nullptr || object->buffer_ref == nullptr ||
       object->memory == nullptr)
     return;
@@ -880,18 +890,18 @@ void RefreshMemoryView(WasmMemoryObject *object) {
   const bool same_backing = object->buffer_host_backed
                                 ? data == nullptr
                                 : data == object->buffer_data;
-  if (same_backing && size == object->buffer_size)
+  if ((!grew || object->shared) && same_backing && size == object->buffer_size)
     return;
   napi_env env = object->base.state->env;
   napi_value buffer = nullptr;
-  if (!object->shared &&
-      napi_get_reference_value(env, object->buffer_ref, &buffer) == napi_ok &&
-      buffer != nullptr)
-    napi_detach_arraybuffer(env, buffer);
+  if (!object->shared)
+    napi_get_reference_value(env, object->buffer_ref, &buffer);
   DeleteRefIfPresent(env, &object->buffer_ref);
   object->buffer_data = nullptr;
   object->buffer_size = 0;
   object->buffer_host_backed = false;
+  if (buffer != nullptr)
+    napi_detach_arraybuffer(env, buffer);
 }
 
 bool IsSharedMemory(wasm_memory_t *memory) {
@@ -1015,11 +1025,20 @@ void WasmCloneBackingFinalize(napi_env, void *, void *hint) {
   delete backing;
 }
 
+void ReleaseMemory(node_api_basic_env env, WasmMemoryObject *object);
+
 void RefreshMemoryViews(WasmState *state) {
   if (state == nullptr)
     return;
-  for (auto *object : state->live_memories)
+  // Detaching a buffer can synchronously release its last owner, and
+  // therefore remove a memory from the registry while we are visiting it.
+  const auto memories = state->live_memories;
+  for (auto *object : memories)
+    ++object->owners;
+  for (auto *object : memories) {
     RefreshMemoryView(object);
+    ReleaseMemory(state->env, object);
+  }
 }
 
 bool TableElementKind(wasm_table_t *table, wasm_valkind_t *out) {
@@ -1253,19 +1272,28 @@ void InstanceFinalize(napi_env env, void *data, void *) {
   delete object;
 }
 
-void MemoryFinalize(napi_env env, void *data, void *) {
-  auto *object = static_cast<WasmMemoryObject *>(data);
-  if (object == nullptr)
+void ReleaseMemory(node_api_basic_env env, WasmMemoryObject *object) {
+  if (--object->owners != 0)
     return;
   if (object->base.state != nullptr) {
     auto &memories = object->base.state->live_memories;
     memories.erase(std::remove(memories.begin(), memories.end(), object),
                    memories.end());
   }
-  DeleteRefIfPresent(env, &object->buffer_ref);
+  if (object->buffer_ref != nullptr)
+    napi_delete_reference(env, object->buffer_ref);
   if (object->memory != nullptr)
     wasm_memory_delete(object->memory);
   delete object;
+}
+
+void MemoryFinalize(napi_env env, void *data, void *) {
+  auto *object = static_cast<WasmMemoryObject *>(data);
+  // The cached buffer must no longer be rooted by a dead wrapper. A
+  // weak reference still lets us detach it at the next wasm boundary.
+  if (!object->shared && object->buffer_ref != nullptr)
+    napi_reference_unref(env, object->buffer_ref, nullptr);
+  ReleaseMemory(env, object);
 }
 
 void TableFinalize(napi_env, void *data, void *) {
@@ -1295,7 +1323,9 @@ void FunctionFinalize(napi_env, void *data, void *) {
   delete object;
 }
 
-void ExternalArrayBufferNoopFinalize(node_api_basic_env, void *, void *) {}
+void MemoryBufferFinalize(node_api_basic_env env, void *, void *hint) {
+  ReleaseMemory(env, static_cast<WasmMemoryObject *>(hint));
+}
 
 napi_value CreateFunctionObject(WasmState *state, const std::string &name,
                                 wasm_func_t *owned_func) {
@@ -1312,11 +1342,8 @@ napi_value CreateFunctionObject(WasmState *state, const std::string &name,
           env, name.empty() ? nullptr : name.c_str(),
           name.empty() ? 0 : name.size(),
           [](napi_env env, napi_callback_info info) -> napi_value {
-            size_t argc = 32;
-            napi_value argv[32] = {};
-            napi_value this_arg = nullptr;
             void *raw = nullptr;
-            if (!GetCallback(env, info, &argc, argv, &this_arg, &raw))
+            if (!GetCallback(env, info, nullptr, nullptr, nullptr, &raw))
               return nullptr;
             auto *function = static_cast<WasmFunctionObject *>(raw);
             if (function == nullptr || function->func == nullptr) {
@@ -1337,10 +1364,13 @@ napi_value CreateFunctionObject(WasmState *state, const std::string &name,
             size_t param_count = params == nullptr ? 0 : params->size;
             size_t result_count =
                 result_types == nullptr ? 0 : result_types->size;
-            if (argc < param_count) {
+            // N-API fills missing arguments with undefined. Ignore any
+            // extras, even though argc reports the full number supplied.
+            std::vector<napi_value> argv(param_count);
+            size_t argc = param_count;
+            if (param_count != 0 &&
+                !GetCallback(env, info, &argc, argv.data(), nullptr, nullptr)) {
               wasm_functype_delete(type);
-              napi_throw_type_error(
-                  env, nullptr, "Too few arguments for WebAssembly function");
               return nullptr;
             }
 
@@ -1489,7 +1519,6 @@ napi_value ModuleConstructor(napi_env env, napi_callback_info info) {
     object->base.kind = WasmObjectKind::kModule;
     object->base.state = state;
     object->module = static_cast<wasm_module_t *>(internal_module);
-    state->made_serializable = true;
     if (WrapObject(env, this_arg, object, ModuleFinalize) !=
         napi_ok) {
       ModuleFinalize(env, object, nullptr);
@@ -1520,7 +1549,6 @@ napi_value ModuleConstructor(napi_env env, napi_callback_info info) {
   wasm_byte_vec_t bytes = BorrowedByteVec(
       reinterpret_cast<const wasm_byte_t *>(source.data()), source.size());
   wasm_module_t *module = wasm_module_new(state->store, &bytes);
-  if (!source.Release(false)) return nullptr;
   if (module == nullptr) {
     ThrowWasmError(env, "CompileError",
                    "WebAssembly.Module compilation failed");
@@ -1531,7 +1559,12 @@ napi_value ModuleConstructor(napi_env env, napi_callback_info info) {
   object->base.kind = WasmObjectKind::kModule;
   object->base.state = state;
   object->module = module;
-  state->made_serializable = true;
+  object->memory_exports =
+      napi_webassembly::ModuleReader(source.data(), source.size()).MemoryExports();
+  if (!source.Release(false)) {
+    ModuleFinalize(env, object, nullptr);
+    return nullptr;
+  }
   if (WrapObject(env, this_arg, object, ModuleFinalize) !=
       napi_ok) {
     ModuleFinalize(env, object, nullptr);
@@ -1544,6 +1577,7 @@ napi_value ModuleConstructor(napi_env env, napi_callback_info info) {
 bool BuildImportExtern(WasmState *state, napi_value import_object,
                        const wasm_importtype_t *import_type,
                        std::vector<wasm_func_t *> *owned_funcs,
+                       std::unordered_map<uint32_t, napi_value> &memories,
                        wasm_extern_t **out) {
   if (state == nullptr || import_type == nullptr || owned_funcs == nullptr ||
       out == nullptr)
@@ -1664,6 +1698,8 @@ bool BuildImportExtern(WasmState *state, napi_value import_object,
                          module_name + "." + import_name);
       return false;
     }
+    // Memory imports occupy the first memory indices, in import order.
+    memories.emplace(static_cast<uint32_t>(memories.size()), value);
     *out = wasm_memory_as_extern(memory->memory);
     return *out != nullptr;
   }
@@ -1710,11 +1746,12 @@ napi_value InstanceConstructor(napi_env env, napi_callback_info info) {
   wasm_module_imports(module->module, &import_types);
   std::vector<wasm_extern_t *> import_externs(import_types.size);
   std::vector<wasm_func_t *> owned_import_funcs;
+  std::unordered_map<uint32_t, napi_value> memories;
   bool ok = true;
   for (size_t i = 0; i < import_types.size; ++i) {
     if (!BuildImportExtern(state, argc >= 2 ? argv[1] : nullptr,
                            import_types.data[i], &owned_import_funcs,
-                           &import_externs[i])) {
+                           memories, &import_externs[i])) {
       ok = false;
       break;
     }
@@ -1732,6 +1769,8 @@ napi_value InstanceConstructor(napi_env env, napi_callback_info info) {
   wasm_trap_t *trap = nullptr;
   wasm_instance_t *instance =
       wasm_instance_new(state->store, module->module, &imports, &trap);
+  // Start functions may have grown imported memory, even if they trap.
+  RefreshMemoryViews(state);
   for (wasm_func_t *func : owned_import_funcs)
     wasm_func_delete(func);
   wasm_importtype_vec_delete(&import_types);
@@ -1761,10 +1800,20 @@ napi_value InstanceConstructor(napi_env env, napi_callback_info info) {
 
   napi_value exports_object = nullptr;
   napi_create_object(env, &exports_object);
+  size_t memory_export = 0;
   const size_t export_count = std::min(exports.size, export_types.size);
   for (size_t i = 0; i < export_count; ++i) {
     std::string name = NameToString(wasm_exporttype_name(export_types.data[i]));
-    napi_value js_export = CreateExternObject(state, exports.data[i], name);
+    napi_value js_export = nullptr;
+    if (wasm_extern_kind(exports.data[i]) == WASM_EXTERN_MEMORY &&
+        memory_export < module->memory_exports.size()) {
+      auto &cached = memories[module->memory_exports[memory_export++]];
+      if (cached == nullptr)
+        cached = CreateExternObject(state, exports.data[i], name);
+      js_export = cached;
+    } else {
+      js_export = CreateExternObject(state, exports.data[i], name);
+    }
     if (js_export != nullptr) {
       SetNamed(env, exports_object, name.c_str(), js_export);
     }
@@ -1841,7 +1890,6 @@ napi_value MemoryConstructor(napi_env env, napi_callback_info info) {
     object->base.state = state;
     object->memory = static_cast<wasm_memory_t *>(internal_memory);
     object->shared = IsSharedMemory(object->memory);
-    state->made_serializable |= object->shared;
     if (WrapObject(env, this_arg, object, MemoryFinalize) !=
         napi_ok) {
       MemoryFinalize(env, object, nullptr);
@@ -1900,7 +1948,6 @@ napi_value MemoryConstructor(napi_env env, napi_callback_info info) {
   object->base.state = state;
   object->memory = memory;
   object->shared = shared;
-  state->made_serializable |= shared;
   if (WrapObject(env, this_arg, object, MemoryFinalize) !=
       napi_ok) {
     MemoryFinalize(env, object, nullptr);
@@ -1952,17 +1999,20 @@ napi_value MemoryBufferGetter(napi_env env, napi_callback_info info) {
                        "Failed to retain host WebAssembly.Memory storage");
       return nullptr;
     }
-    static const napi_webassembly_engine::remote_memory_ops kHostMemoryOps = {
+    static const napi_extension::remote_memory_ops kHostMemoryOps = {
         HostMemoryRead, HostMemoryWrite, HostMemoryAtomic, HostMemoryWait,
         HostMemoryNotify};
     napi_value host_buffer = nullptr;
     const napi_status status =
-        napi_webassembly_engine::create_remote_shared_buffer(
+        napi_extension::create_remote_shared_buffer(
             env, backing, size, &kHostMemoryOps, HostMemoryBufferFinalize,
             backing, &host_buffer);
     if (status != napi_ok || host_buffer == nullptr)
       return nullptr;
-    napi_create_reference(env, host_buffer, 1, &object->buffer_ref);
+    if (napi_create_reference(env, host_buffer, 1, &object->buffer_ref) != napi_ok) {
+      napi_throw_error(env, nullptr, "Failed to track WebAssembly.Memory buffer");
+      return nullptr;
+    }
     object->buffer_data = backing;
     object->buffer_size = size;
     object->buffer_host_backed = true;
@@ -1973,13 +2023,18 @@ napi_value MemoryBufferGetter(napi_env env, napi_callback_info info) {
   if (object->shared) {
     wasm_shared_memory_t *shared = wasm_memory_share(object->memory);
     if (shared != nullptr) {
-      buffer_status = napi_webassembly_engine::create_shared_buffer(
+      buffer_status = napi_extension::create_shared_buffer(
           env, data, size, SharedMemoryBufferFinalize, shared, &array_buffer);
     }
   } else {
-    buffer_status = napi_create_external_arraybuffer(
-        env, data, size, ExternalArrayBufferNoopFinalize, nullptr,
-        &array_buffer);
+    if (size == 0) {
+      buffer_status = napi_create_arraybuffer(env, 0, nullptr, &array_buffer);
+    } else {
+      buffer_status = napi_create_external_arraybuffer(
+          env, data, size, MemoryBufferFinalize, object, &array_buffer);
+      if (buffer_status == napi_ok)
+        ++object->owners;
+    }
   }
   if (buffer_status != napi_ok || array_buffer == nullptr) {
     napi_throw_error(env, nullptr,
@@ -1992,7 +2047,12 @@ napi_value MemoryBufferGetter(napi_env env, napi_callback_info info) {
     object->buffer_size = size;
     object->buffer_host_backed = false;
   } else {
+    // Never expose a buffer we cannot detach after a grow.
     object->buffer_ref = nullptr;
+    if (!object->shared)
+      napi_detach_arraybuffer(env, array_buffer);
+    napi_throw_error(env, nullptr, "Failed to track WebAssembly.Memory buffer");
+    return nullptr;
   }
   return array_buffer;
 }
@@ -2020,7 +2080,8 @@ napi_value MemoryGrow(napi_env env, napi_callback_info info) {
     napi_throw_range_error(env, nullptr, "WebAssembly.Memory.grow failed");
     return nullptr;
   }
-  RefreshMemoryView(object);
+  // A successful grow(0) also detaches the old fixed-length buffer.
+  RefreshMemoryView(object, true);
   napi_value out = nullptr;
   napi_create_uint32(env, previous, &out);
   return out;
@@ -2731,7 +2792,7 @@ bool CreateNamespace(napi_env env, napi_value *result, std::string *error_out,
   DefineValue(env, webassembly, "__napiModuleExports", exports);
   DefineValue(env, webassembly, "__napiModuleCustomSections", custom_sections);
 
-  if (!InstallJsWrappers(env, webassembly, error_out))
+  if (!InstallMessageCodec(state) || !InstallJsWrappers(env, webassembly, error_out))
     return false;
   DeleteRefIfPresent(env, &state->webassembly_ref);
   if (napi_create_reference(env, webassembly, 1, &state->webassembly_ref) !=
@@ -2763,24 +2824,6 @@ napi_status ReportFailure(napi_env env, const std::string &error,
 
 namespace
 {
-    bool has_serializable_objects(napi_env env)
-    {
-        WasmState *state = env != nullptr ? GetState(env) : nullptr;
-        return state != nullptr && state->made_serializable;
-    }
-
-    bool is_serializable_object(napi_env env, napi_value value)
-    {
-        if (env == nullptr || value == nullptr)
-            return false;
-        if (auto *module =
-                Unwrap<WasmModuleObject>(env, value, WasmObjectKind::kModule);
-            module != nullptr)
-            return module->module != nullptr;
-        auto *memory = Unwrap<WasmMemoryObject>(env, value, WasmObjectKind::kMemory);
-        return memory != nullptr && memory->memory != nullptr && memory->shared;
-    }
-
     int serialize_object(napi_env env, napi_value value, napi_value *carrier)
     {
         if (env == nullptr || value == nullptr || carrier == nullptr)
@@ -2789,19 +2832,23 @@ namespace
 
         WasmObjectKind kind;
         void *shared = nullptr;
+        const std::vector<uint32_t> *exports = nullptr;
         if (auto *module =
                 Unwrap<WasmModuleObject>(env, value, WasmObjectKind::kModule);
             module != nullptr && module->module != nullptr)
         {
             kind = WasmObjectKind::kModule;
+            exports = &module->memory_exports;
             shared = wasm_module_share(module->module);
         }
         else if (auto *memory = Unwrap<WasmMemoryObject>(
                      env, value, WasmObjectKind::kMemory);
                  memory != nullptr && memory->memory != nullptr)
         {
-            if (!memory->shared)
-                return 0;
+            if (!memory->shared) {
+                *carrier = Null(env);
+                return 1;
+            }
             kind = WasmObjectKind::kMemory;
             shared = wasm_memory_share(memory->memory);
         }
@@ -2830,10 +2877,12 @@ namespace
         }
         backing->kind = kind;
         backing->shared = shared;
+        if (exports)
+            backing->memory_exports = *exports;
 
         // The buffer holds the shared handle: the message keeps it alive
         // until the receiver makes its object, or drops it.
-        if (napi_webassembly_engine::create_shared_buffer(
+        if (napi_extension::create_shared_buffer(
                 env, backing, sizeof(*backing), WasmCloneBackingFinalize,
                 backing, carrier) != napi_ok ||
             *carrier == nullptr)
@@ -2855,7 +2904,7 @@ namespace
         *result = nullptr;
         size_t size = 0;
         auto *backing = static_cast<WasmCloneBacking *>(
-            napi_webassembly_engine::shared_buffer_data(env, carrier, &size));
+            napi_extension::shared_buffer_data(env, carrier, &size));
         if (backing == nullptr || size != sizeof(WasmCloneBacking) ||
             backing->magic != kCloneBackingMagic || backing->shared == nullptr)
             return napi_invalid_arg;
@@ -2872,6 +2921,10 @@ namespace
                 static_cast<wasm_shared_module_t *>(backing->shared));
             *result = CreateObjectFromOwned(state, WasmObjectKind::kModule,
                                             module);
+            auto *object = Unwrap<WasmModuleObject>(env, *result, WasmObjectKind::kModule);
+            if (object == nullptr)
+                return napi_generic_failure;
+            object->memory_exports = backing->memory_exports;
         }
         else if (backing->kind == WasmObjectKind::kMemory)
         {
@@ -2884,12 +2937,97 @@ namespace
         return *result != nullptr ? napi_ok : napi_generic_failure;
     }
 
-    const napi_webassembly_engine::message_hooks kMessageHooks = {
-        has_serializable_objects,
-        is_serializable_object,
-        serialize_object,
-        deserialize_object,
-    };
+napi_value ClassifyOrShare(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value input = nullptr;
+  if (!GetCallback(env, info, &argc, &input, nullptr, nullptr))
+    return nullptr;
+  using napi_extension::container;
+  switch (napi_extension::classify(env, input)) {
+    case container::array: return MakeString(env, "array");
+    case container::map: return MakeString(env, "map");
+    case container::set: return MakeString(env, "set");
+    case container::object: {
+      // Avoid reading a user-defined tag property on ordinary objects.
+      void *native = nullptr;
+      if (napi_unwrap(env, input, &native) == napi_ok && native != nullptr) {
+        napi_value carrier = nullptr;
+        const int status = serialize_object(env, input, &carrier);
+        if (status != 0)
+          return status > 0 ? carrier : nullptr;
+        return Undefined(env);  // Other extensions own their wrapped objects.
+      }
+      return MakeString(env, "object");
+    }
+    default: return Undefined(env);
+  }
+}
+
+napi_value Obtain(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value input = nullptr, result = nullptr;
+  if (!GetCallback(env, info, &argc, &input, nullptr, nullptr))
+    return nullptr;
+  if (deserialize_object(env, input, &result) != napi_ok) {
+    bool pending = false;
+    if (napi_is_exception_pending(env, &pending) == napi_ok && !pending)
+      napi_throw_type_error(env, nullptr, "Cannot deserialize a WebAssembly object");
+    return nullptr;
+  }
+  return result;
+}
+
+bool InstallMessageCodec(WasmState *state) {
+  napi_env env = state->env;
+  napi_value factory = nullptr, args[2] = {}, pair = nullptr;
+  napi_value encode = nullptr, decode = nullptr;
+  return napi_run_script(env, MakeString(env, kMessageCodec), &factory) == napi_ok &&
+         napi_create_function(env, "classifyOrShare", NAPI_AUTO_LENGTH, ClassifyOrShare,
+                              nullptr, &args[0]) == napi_ok &&
+         napi_create_function(env, "obtain", NAPI_AUTO_LENGTH, Obtain, nullptr,
+                              &args[1]) == napi_ok &&
+         napi_call_function(env, Undefined(env), factory, 2, args, &pair) == napi_ok &&
+         napi_get_element(env, pair, 0, &encode) == napi_ok &&
+         napi_get_element(env, pair, 1, &decode) == napi_ok &&
+         napi_create_reference(env, encode, 1, &state->encode_ref) == napi_ok &&
+         napi_create_reference(env, decode, 1, &state->decode_ref) == napi_ok;
+}
+
+napi_status Serialize(napi_env env, void *data, napi_value input,
+                      napi_value *replacement, bool *needs_decode) {
+  auto *state = static_cast<WasmState *>(data);
+  // A getter can create the first Module or Memory while being read.
+  napi_valuetype type = napi_undefined;
+  napi_status status = napi_typeof(env, input, &type);
+  if (status != napi_ok || type != napi_object)
+    return status;
+  napi_value encode = nullptr, pair = nullptr, tagged = nullptr;
+  status = napi_get_reference_value(env, state->encode_ref, &encode);
+  if (status == napi_ok)
+    status = napi_call_function(env, Undefined(env), encode, 1, &input, &pair);
+  if (status == napi_ok)
+    status = napi_get_element(env, pair, 0, replacement);
+  if (status == napi_ok)
+    status = napi_get_element(env, pair, 1, &tagged);
+  if (status == napi_ok)
+    status = napi_get_value_bool(env, tagged, needs_decode);
+  return status;
+}
+
+napi_status Deserialize(napi_env env, void *data, napi_value input,
+                        napi_value *result) {
+  auto *state = static_cast<WasmState *>(data);
+  napi_value decode = nullptr;
+  napi_status status = napi_get_reference_value(env, state->decode_ref, &decode);
+  if (status != napi_ok)
+    return status;
+  return napi_call_function(env, Undefined(env), decode, 1, &input, result);
+}
+
+const napi_extension::descriptor kExtension = {
+    [](void *data) { delete static_cast<WasmState *>(data); },
+    Serialize, Deserialize};
+
 }
 
 extern "C" napi_status NAPI_CDECL napi_webassembly_create(napi_env env,
