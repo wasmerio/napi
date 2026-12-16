@@ -9,7 +9,8 @@ EXTERN_C_START
 // globals. The returned handle belongs to the caller's current handle scope.
 NAPI_EXTERN napi_status NAPI_CDECL napi_temporal_create(napi_env env, napi_value* result);
 
-// Install Temporal and Date.prototype.toTemporalInstant in the current realm.
+// Install lazy Temporal and Date.prototype.toTemporalInstant properties in
+// the current realm. Call before application code replaces its intrinsics.
 // A realm with an existing, defined Temporal is left untouched.
 NAPI_EXTERN napi_status NAPI_CDECL napi_temporal_install(napi_env env);
 

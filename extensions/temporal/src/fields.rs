@@ -1,4 +1,4 @@
-//! Convert the primitive, null-prototype records prepared by temporal.js.
+//! Convert the primitive, null-prototype records prepared by convert.rs.
 //! Temporal's calendar, overflow and time zone rules stay in temporal_rs.
 use crate::napi::{Js, Result};
 use std::{ffi::CStr, str::FromStr};

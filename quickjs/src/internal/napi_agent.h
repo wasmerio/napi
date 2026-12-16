@@ -24,6 +24,9 @@ struct napi_agent__
 
   JSRuntime *runtime() const;
 
+  // Allocated on first use. QuickJS class IDs belong to the runtime.
+  JSClassID captured_function_class = JS_INVALID_CLASS_ID;
+
   napi_env principal_env() const;
   void set_principal_env(napi_env env);
   // The env of the realm `ctx` belongs to, or the principal env.

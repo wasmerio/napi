@@ -801,6 +801,28 @@ void FunctionTrampoline(const v8::FunctionCallbackInfo<v8::Value>& info) {
   }
 }
 
+// The pair is private function data. Both elements are own data
+// properties and the array is never given to JS.
+void CapturedFunctionTrampoline(const v8::FunctionCallbackInfo<v8::Value>& info) {
+  auto pair = info.DataV2().As<v8::Array>();
+  auto context = info.GetIsolate()->GetCurrentContext();
+  v8::Local<v8::Value> external, value;
+  if (!pair->Get(context, 0).ToLocal(&external) ||
+      !pair->Get(context, 1).ToLocal(&value)) return;
+  auto* payload = static_cast<napi_callback_payload__*>(
+      external.As<v8::External>()->Value(v8::kExternalPointerTypeTagDefault));
+  if (payload == nullptr || payload->env == nullptr || payload->cb == nullptr) return;
+  napi_env env = payload->env;
+  napi_realm_frame_scope__ frame(env, payload->realm);
+  unofficial_napi_capture capture{payload->data, napi_v8_wrap_value(env, value)};
+  if (!capture.value) return;
+  napi_callback_payload__ local{env, payload->cb, &capture, payload->realm, {}};
+  napi_function_callback_info__ cbinfo(info, &local);
+  napi_value ret = payload->cb(env, &cbinfo);
+  if (!HandleCallbackException(env) && ret != nullptr)
+    info.GetReturnValue().Set(napi_v8_unwrap_value(ret));
+}
+
 void GetterTrampoline(v8::Local<v8::Name> property,
                       const v8::PropertyCallbackInfo<v8::Value>& info) {
   (void)property;
@@ -1343,6 +1365,10 @@ napi_status NAPI_CDECL napi_get_null(napi_env env, napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
   *result = napi_v8_wrap_value(env, v8::Null(env->isolate));
   return napi_v8_clear_last_error(env);
+}
+
+napi_status NAPI_CDECL unofficial_napi_get_realm_global(napi_env env, napi_value* result) {
+  return napi_get_global(env, result);
 }
 
 napi_status NAPI_CDECL napi_get_global(napi_env env, napi_value* result) {
@@ -2419,6 +2445,30 @@ static napi_status CreateCallbackFunction(napi_env env,
   *result = napi_v8_wrap_value(env, fn);
   if (*result == nullptr) return napi_generic_failure;
   return napi_v8_clear_last_error(env);
+}
+
+napi_status NAPI_CDECL unofficial_napi_create_function_with_capture(
+    napi_env env, const char* name, int arity, bool constructor,
+    napi_callback cb, void* data, napi_value capture, napi_value* result) {
+  NAPI_V8_RETURN_IF_TERMINATING(env);
+  if (!CheckValue(env, capture) || !name || !cb || !result || arity < 0 || arity > 255)
+    return napi_invalid_arg;
+  auto* isolate = env->isolate;
+  v8::Local<v8::String> key;
+  if (!v8::String::NewFromUtf8(isolate, name).ToLocal(&key)) return napi_generic_failure;
+  auto* payload = env->allocate<napi_callback_payload__>(env, cb, data, env->current_realm());
+  if (!payload) return napi_generic_failure;
+  auto external = v8::External::New(isolate, payload, v8::kExternalPointerTypeTagDefault);
+  TrackCallbackPayload(env, payload, external);
+  v8::Local<v8::Value> values[] = {external, napi_v8_unwrap_value(capture)};
+  auto pair = v8::Array::New(isolate, values, 2);
+  auto behavior = constructor ? v8::ConstructorBehavior::kAllow : v8::ConstructorBehavior::kThrow;
+  v8::Local<v8::Function> fn;
+  if (!v8::Function::New(env->context(), CapturedFunctionTrampoline, pair, arity, behavior)
+           .ToLocal(&fn)) return napi_generic_failure;
+  fn->SetName(key);
+  *result = napi_v8_wrap_value(env, fn);
+  return *result ? napi_ok : napi_generic_failure;
 }
 
 napi_status NAPI_CDECL napi_create_function(napi_env env,

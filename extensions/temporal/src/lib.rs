@@ -1,4 +1,6 @@
 //! Engine-independent Temporal bindings. See include/napi_temporal.h.
+mod bindings;
+mod convert;
 mod fields;
 mod napi;
 mod parse;
@@ -69,12 +71,6 @@ fn create(op: &str, input: Js, options: Js) -> Result<Value> {
     // from(object) interprets fields in the supplied calendar instead.
     let calendar = input.calendar()?;
     Ok(match op {
-        "epochMilliseconds" => Inst(Instant::from_epoch_milliseconds(
-            input
-                .field(c"epochMilliseconds")?
-                .ok_or_else(invalid)?
-                .number()? as i64,
-        )?),
         "Instant" => Inst(Instant::try_new(
             input
                 .field(c"epochNanoseconds")?
@@ -367,12 +363,7 @@ fn dispatch(
                 opts.parse::<temporal_rs::options::Disambiguation>(c"disambiguation")?;
                 opts.parse::<OffsetDisambiguation>(c"offset")?;
             }
-            _ => {
-                return match op.strip_prefix("Now.") {
-                    Some(method) => now(method, input),
-                    None => Ok(Object(create(op, input, opts)?)),
-                };
-            }
+            _ => return Err(invalid().into()),
         }
         return Ok(Undefined);
     };
@@ -384,8 +375,6 @@ fn dispatch(
     let zone = || -> Result<TimeZone> { input.zone()?.ok_or_else(|| invalid().into()) };
     let overflow = || opts.parse(c"overflow");
     Ok(Object(match op {
-        "copy" => value.clone(),
-        "get" => return get(value, &input.string()?),
         "toString" => return format(value, opts),
         "compare" | "equals" | "until" | "since" => {
             return binary(op, value, operand.ok_or_else(invalid)?, opts, relative);

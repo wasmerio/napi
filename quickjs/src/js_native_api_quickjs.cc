@@ -176,6 +176,14 @@ extern "C"
     return (*result == nullptr) ? napi_generic_failure : napi_ok;
   }
 
+  napi_status NAPI_CDECL unofficial_napi_get_realm_global(napi_env env, napi_value *result)
+  {
+    if (!napi_util__::check_env(env) || !result)
+      return napi_invalid_arg;
+    *result = env->wrap_value_in_current_scope(JS_GetGlobalObject(env->context()), true);
+    return *result ? napi_ok : napi_generic_failure;
+  }
+
   napi_status NAPI_CDECL napi_get_global(napi_env env, napi_value *result)
   {
     if (!napi_util__::check_env(env) || result == nullptr)

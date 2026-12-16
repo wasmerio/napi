@@ -1,6 +1,8 @@
 //! The only engine boundary. No persistent napi_values or environment globals.
-use crate::{Output, Value, dispatch};
+use crate::{Output, Value, bindings};
 use napi_sys::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_void};
 use std::ptr::{null, null_mut};
 use temporal_rs::{TemporalError, error::ErrorKind};
@@ -35,9 +37,7 @@ pub struct Js {
 
 impl Js {
     pub fn is_undefined(self) -> Result<bool> {
-        let mut ty = 0;
-        check(unsafe { napi_typeof(self.env, self.raw, &mut ty) })?;
-        Ok(ty == ValueType::napi_undefined)
+        Ok(self.ty()? == ValueType::napi_undefined)
     }
 
     pub fn field(self, name: &CStr) -> Result<Option<Self>> {
@@ -92,118 +92,309 @@ impl Js {
         Ok(if sign == 0 { magnitude } else { -magnitude })
     }
 
-    // Only the private slots of the bootstrap's call protocol may be
-    // decoded as pointers. User-supplied fields, options and strings never are.
-    unsafe fn slot(&self) -> Result<Option<&Value>> {
-        if self.is_undefined()? {
-            return Ok(None);
+    fn out(self, call: impl FnOnce(*mut napi_value) -> napi_status) -> Result<Js> {
+        let mut raw = null_mut();
+        check(call(&mut raw))?;
+        if raw.is_null() {
+            return Err(Error::Napi(Status::napi_generic_failure));
         }
-        let mut ptr = null_mut();
-        let mut len = 0;
-        check(unsafe { napi_get_arraybuffer_info(self.env, self.raw, &mut ptr, &mut len) })?;
-        if ptr.is_null() || len != 1 {
+        Ok(Js { env: self.env, raw })
+    }
+
+    pub fn ty(self) -> Result<i32> {
+        let mut ty = 0;
+        check(unsafe { napi_typeof(self.env, self.raw, &mut ty) })?;
+        Ok(ty)
+    }
+    pub fn object(self) -> Result<bool> {
+        Ok(matches!(
+            self.ty()?,
+            ValueType::napi_object | ValueType::napi_function
+        ))
+    }
+    pub fn get(self, name: &str) -> Result<Js> {
+        let name = CString::new(name).map_err(|_| crate::invalid())?;
+        self.out(|out| unsafe { napi_get_named_property(self.env, self.raw, name.as_ptr(), out) })
+    }
+    pub fn symbol(self, key: Js) -> Result<Js> {
+        self.out(|out| unsafe { napi_get_property(self.env, self.raw, key.raw, out) })
+    }
+    pub fn set(self, name: &str, value: Js) -> Result<()> {
+        let name = CString::new(name).map_err(|_| crate::invalid())?;
+        check(unsafe { napi_set_named_property(self.env, self.raw, name.as_ptr(), value.raw) })
+    }
+    pub fn call<const N: usize>(self, receiver: Js, args: &[Js; N]) -> Result<Js> {
+        let args = args.map(|v| v.raw);
+        self.out(|out| unsafe {
+            napi_call_function(
+                self.env,
+                receiver.raw,
+                self.raw,
+                args.len(),
+                args.as_ptr(),
+                out,
+            )
+        })
+    }
+    pub fn construct(self) -> Result<Js> {
+        self.out(|out| unsafe { napi_new_instance(self.env, self.raw, 0, null(), out) })
+    }
+    pub fn undefined(self) -> Result<Js> {
+        self.out(|out| unsafe { napi_get_undefined(self.env, out) })
+    }
+    pub fn plain(self) -> Result<Js> {
+        self.out(|out| unsafe { napi_create_object(self.env, out) })
+    }
+    pub fn record(self) -> Result<Js> {
+        self.with_proto(self.out(|out| unsafe { napi_get_null(self.env, out) })?)
+    }
+    pub fn with_proto(self, prototype: Js) -> Result<Js> {
+        self.out(|out| unsafe {
+            node_api_create_object_with_properties(
+                self.env,
+                prototype.raw,
+                null_mut(),
+                null_mut(),
+                0,
+                out,
+            )
+        })
+    }
+    pub fn utf8(self, s: &str) -> Result<Js> {
+        self.out(|out| unsafe {
+            napi_create_string_utf8(self.env, s.as_ptr().cast(), s.len(), out)
+        })
+    }
+    pub fn num(self, n: f64) -> Result<Js> {
+        self.out(|out| unsafe { napi_create_double(self.env, n, out) })
+    }
+    pub fn boolean(self, b: bool) -> Result<Js> {
+        self.out(|out| unsafe { napi_get_boolean(self.env, b, out) })
+    }
+    pub fn to_number(self) -> Result<f64> {
+        self.out(|out| unsafe { napi_coerce_to_number(self.env, self.raw, out) })?
+            .number()
+    }
+    pub fn to_string_value(self) -> Result<Js> {
+        self.out(|out| unsafe { napi_coerce_to_string(self.env, self.raw, out) })
+    }
+    pub fn define(self, key: Js, value: Js, attributes: i32) -> Result<()> {
+        let desc = napi_property_descriptor {
+            utf8name: null(),
+            name: key.raw,
+            method: None,
+            getter: None,
+            setter: None,
+            value: value.raw,
+            attributes,
+            data: null_mut(),
+        };
+        check(unsafe { napi_define_properties(self.env, self.raw, 1, &desc) })
+    }
+    pub fn property(self, key: &str, value: Js) -> Result<()> {
+        self.define(self.utf8(key)?, value, DATA)
+    }
+    pub fn restore(self, name: &str, descriptor: Js, define: Js) -> Result<()> {
+        let key = self.utf8(name)?;
+        if descriptor.is_undefined()? {
+            check(unsafe { napi_delete_property(self.env, self.raw, key.raw, null_mut()) })
+        } else {
+            define.call(self, &[self, key, descriptor]).map(|_| ())
+        }
+    }
+
+    pub fn is_lazy(self, key: &str) -> Result<bool> {
+        let mut result = false;
+        let name = self.utf8(key)?;
+        check(unsafe {
+            unofficial_napi_is_lazy_data_property(self.env, self.raw, name.raw, &mut result)
+        })?;
+        Ok(result)
+    }
+    pub fn lazy(self, key: &str, initializer: Js) -> Result<()> {
+        let names = self.out(|out| unsafe { napi_create_array_with_length(self.env, 1, out) })?;
+        names.define(self.utf8("0")?, self.utf8(key)?, DATA)?;
+        let status = unsafe {
+            unofficial_napi_define_lazy_data_properties(
+                self.env,
+                self.raw,
+                names.raw,
+                initializer.raw,
+                DATA,
+            )
+        };
+        if status == Status::napi_generic_failure {
             return Err(TemporalError::r#type()
-                .with_message("Temporal value has been released")
+                .with_message("Cannot install Temporal property")
                 .into());
         }
-        // The private slot contains only a buffer created by store(). argv
-        // roots its backing allocation until this synchronous call returns.
-        Ok(Some(unsafe { &(*ptr.cast::<Slot>()).value }))
+        check(status)
     }
-}
 
-// Both providers allow JS in teardown finalizers. An ordinary napi_external
-// would still return the freed pointer to a later finalizer. External buffers
-// are detached *before* finalization, so slot() can safely reject a late read.
-// Only the first byte backs the private buffer. The Rust value is never part
-// of its byte range. repr(C) keeps that first byte at the allocation address.
-#[repr(C)]
-struct Slot {
-    owned: u8,
-    value: Value,
-}
-
-unsafe extern "C" fn finalize(_: napi_env, data: *mut c_void, _: *mut c_void) {
-    let ptr = data.cast::<Slot>();
-    // A provider may dispose of its temporary buffer synchronously on
-    // failure. Ownership transfers only after the handle was created.
-    if unsafe { (*ptr).owned } != 0 {
-        drop(unsafe { Box::from_raw(ptr) });
+    pub fn function(self, binding: &'static bindings::Binding) -> Result<Js> {
+        let name = CString::new(binding.function_name()).map_err(|_| crate::invalid())?;
+        self.out(|out| unsafe {
+            unofficial_napi_create_function_with_capture(
+                self.env,
+                name.as_ptr(),
+                binding.arity,
+                binding.is_constructor(),
+                Some(invoke),
+                std::ptr::from_ref(binding).cast_mut().cast(),
+                self.raw,
+                out,
+            )
+        })
     }
-}
 
-unsafe fn store(env: napi_env, value: Value, raw: &mut napi_value) -> napi_status {
-    let ptr = Box::into_raw(Box::new(Slot { owned: 0, value }));
-    let status = unsafe {
-        napi_create_external_arraybuffer(env, ptr.cast(), 1, Some(finalize), null_mut(), raw)
-    };
-    if status == Status::napi_ok {
-        unsafe { (*ptr).owned = 1 };
-    } else {
-        drop(unsafe { Box::from_raw(ptr) });
-    }
-    status
-}
-
-fn to_js(env: napi_env, output: Output) -> Result<napi_value> {
-    let mut raw = null_mut();
-    // SAFETY: env is live and all input buffers live through their N-API calls.
-    unsafe {
-        check(match output {
-            Output::Undefined => napi_get_undefined(env, &mut raw),
-            Output::Null => napi_get_null(env, &mut raw),
-            Output::Boolean(b) => napi_get_boolean(env, b, &mut raw),
-            Output::Number(n) => napi_create_double(env, n, &mut raw),
-            Output::String(s) => napi_create_string_utf8(env, s.as_ptr().cast(), s.len(), &mut raw),
-            Output::Nanos(n) => {
-                let abs = n.unsigned_abs();
-                let words = [abs as u64, (abs >> 64) as u64];
-                napi_create_bigint_words(env, (n < 0).into(), words.len(), words.as_ptr(), &mut raw)
+    pub fn primitive(self, out: Output) -> Result<Js> {
+        self.out(|raw| unsafe {
+            match out {
+                Output::Undefined => napi_get_undefined(self.env, raw),
+                Output::Null => napi_get_null(self.env, raw),
+                Output::Boolean(b) => napi_get_boolean(self.env, b, raw),
+                Output::Number(n) => napi_create_double(self.env, n, raw),
+                Output::String(s) => {
+                    napi_create_string_utf8(self.env, s.as_ptr().cast(), s.len(), raw)
+                }
+                Output::Nanos(n) => {
+                    let abs = n.unsigned_abs();
+                    let words = [abs as u64, (abs >> 64) as u64];
+                    napi_create_bigint_words(
+                        self.env,
+                        (n < 0).into(),
+                        words.len(),
+                        words.as_ptr(),
+                        raw,
+                    )
+                }
+                Output::Object(_) => Status::napi_invalid_arg,
             }
-            Output::Object(value) => store(env, value, &mut raw),
-        })?;
+        })
     }
-    Ok(raw)
+}
+pub const DATA: i32 = PropertyAttributes::writable | PropertyAttributes::configurable;
+
+#[repr(C)]
+struct Capture {
+    data: *mut c_void,
+    value: napi_value,
 }
 
-unsafe extern "C" fn invoke(env: napi_env, info: napi_callback_info) -> napi_value {
-    // Never unwind through a C callback, including on an upstream assertion.
-    let result = std::panic::catch_unwind(|| -> Result<_> {
-        let mut args = [null_mut(); 6];
-        let mut count = args.len();
-        check(unsafe {
-            napi_get_cb_info(
-                env,
-                info,
-                &mut count,
-                args.as_mut_ptr(),
+unsafe extern "C" {
+    fn node_api_create_object_with_properties(
+        env: napi_env,
+        proto: napi_value,
+        names: *mut napi_value,
+        values: *mut napi_value,
+        count: usize,
+        out: *mut napi_value,
+    ) -> napi_status;
+    fn unofficial_napi_get_realm_global(env: napi_env, out: *mut napi_value) -> napi_status;
+    fn unofficial_napi_create_function_with_capture(
+        env: napi_env,
+        name: *const std::ffi::c_char,
+        arity: i32,
+        constructor: bool,
+        cb: napi_callback,
+        data: *mut c_void,
+        capture: napi_value,
+        out: *mut napi_value,
+    ) -> napi_status;
+    fn unofficial_napi_is_lazy_data_property(
+        env: napi_env,
+        target: napi_value,
+        key: napi_value,
+        result: *mut bool,
+    ) -> napi_status;
+    fn unofficial_napi_define_lazy_data_properties(
+        env: napi_env,
+        target: napi_value,
+        names: napi_value,
+        initializer: napi_value,
+        attributes: i32,
+    ) -> napi_status;
+}
+
+// Never dereference an external supplied through a JS call. Externals are
+// opaque, non-reused IDs. An instance-data finalizer may still call JS after
+// the provider finalized the corresponding value. No N-API handles are kept.
+#[derive(Default)]
+struct Slots {
+    last: usize,
+    values: HashMap<usize, Value>,
+}
+
+thread_local! {
+    static SLOTS: RefCell<Slots> = RefCell::default();
+}
+
+unsafe extern "C" fn finalize(_: napi_env, id: *mut c_void, _: *mut c_void) {
+    let _ = SLOTS.try_with(|slots| {
+        let mut slots = slots.borrow_mut();
+        slots.values.remove(&id.addr());
+        if slots.values.is_empty() && slots.values.capacity() > 512 {
+            slots.values.shrink_to_fit();
+        }
+    });
+}
+
+impl Js {
+    pub fn store(self, object: Js, value: Value) -> Result<()> {
+        let id = SLOTS.with_borrow_mut(|slots| {
+            slots.last = slots.last.checked_add(1).ok_or_else(crate::invalid)?;
+            Ok::<_, Error>(slots.last)
+        })?;
+        let handle = self.out(|out| unsafe {
+            napi_create_external(
+                self.env,
+                std::ptr::without_provenance_mut(id),
+                Some(finalize),
                 null_mut(),
-                null_mut(),
+                out,
             )
         })?;
-        if count != args.len() || args.iter().any(|arg| arg.is_null()) {
-            return Err(Error::Napi(Status::napi_invalid_arg));
+        SLOTS.with_borrow_mut(|slots| slots.values.insert(id, value));
+        self.get("set")?
+            .call(self.get("slots")?, &[object, handle])?;
+        Ok(())
+    }
+    pub fn slot(self, object: Js) -> Result<Option<Value>> {
+        if !object.object()? {
+            return Ok(None);
         }
-        let [op, receiver, operand, input, options, relative] = args.map(|raw| Js { env, raw });
-        // SAFETY: invoke is captured by the factory and never exported. Only
-        // the factory's private fields can supply the external arguments.
-        let output = dispatch(
-            &op.string()?,
-            unsafe { receiver.slot()? },
-            unsafe { operand.slot()? },
-            input,
-            options,
-            unsafe { relative.slot()? },
-        )?;
-        to_js(env, output)
-    });
+        let handle = self.get("get")?.call(self.get("slots")?, &[object])?;
+        if handle.is_undefined()? {
+            return Ok(None);
+        }
+        let mut id = null_mut();
+        check(unsafe { napi_get_value_external(self.env, handle.raw, &mut id) })?;
+        let value = SLOTS.with_borrow(|slots| slots.values.get(&id.addr()).cloned());
+        Ok(Some(value.ok_or_else(|| {
+            TemporalError::r#type().with_message("Temporal value has been released")
+        })?))
+    }
+}
+
+fn finish(
+    env: napi_env,
+    result: std::thread::Result<Result<Js>>,
+) -> std::result::Result<Js, napi_status> {
+    let mut pending = false;
     let error = match result {
-        Ok(Ok(value)) => return value,
-        Ok(Err(Error::Napi(Status::napi_pending_exception))) => return null_mut(),
-        Ok(Err(Error::Napi(_))) => TemporalError::general("Temporal N-API call failed"),
-        Ok(Err(Error::Temporal(error))) => error,
+        Ok(Ok(v)) => return Ok(v),
+        Ok(Err(Error::Napi(status))) => {
+            if status == Status::napi_pending_exception {
+                return Err(status);
+            }
+            TemporalError::general("Temporal N-API call failed")
+        }
+        Ok(Err(Error::Temporal(e))) => e,
         Err(_) => TemporalError::general("Temporal operation failed"),
     };
+    if unsafe { napi_is_exception_pending(env, &mut pending) } == Status::napi_ok && pending {
+        return Err(Status::napi_pending_exception);
+    }
     let throw = match error.kind() {
         ErrorKind::Type => napi_throw_type_error,
         ErrorKind::Range | ErrorKind::Syntax => napi_throw_range_error,
@@ -211,55 +402,68 @@ unsafe extern "C" fn invoke(env: napi_env, info: napi_callback_info) -> napi_val
     };
     let message = CString::new(error.into_message()).unwrap_or_default();
     unsafe { throw(env, null(), message.as_ptr()) };
-    null_mut()
+    Err(Status::napi_pending_exception)
+}
+
+unsafe extern "C" fn invoke(env: napi_env, info: napi_callback_info) -> napi_value {
+    let result = std::panic::catch_unwind(|| -> Result<Js> {
+        let mut args = [null_mut(); 10];
+        let mut count = args.len();
+        let mut receiver = null_mut();
+        let mut data = null_mut();
+        check(unsafe {
+            napi_get_cb_info(
+                env,
+                info,
+                &mut count,
+                args.as_mut_ptr(),
+                &mut receiver,
+                &mut data,
+            )
+        })?;
+        if args.iter().any(|v| v.is_null()) || receiver.is_null() || data.is_null() {
+            return Err(crate::invalid().into());
+        }
+        // Only function() registers this trampoline. The provider roots the
+        // capture during the call and the binding table lives for the process.
+        let capture = unsafe { &*data.cast::<Capture>() };
+        let binding = unsafe { &*capture.data.cast::<bindings::Binding>() };
+        if binding.is_constructor() {
+            let mut target = null_mut();
+            check(unsafe { napi_get_new_target(env, info, &mut target) })?;
+            if target.is_null() {
+                return Err(TemporalError::r#type()
+                    .with_message("Temporal constructor requires new")
+                    .into());
+            }
+        }
+        binding.invoke(
+            Js {
+                env,
+                raw: capture.value,
+            },
+            Js { env, raw: receiver },
+            args.map(|raw| Js { env, raw }),
+        )
+    });
+    finish(env, result).map_or(null_mut(), |v| v.raw)
 }
 
 fn create(env: napi_env, install: bool, result: *mut napi_value) -> napi_status {
     if env.is_null() || result.is_null() {
         return Status::napi_invalid_arg;
     }
-    // The factory is constant source. Pass the callback as an argument so
-    // there is no global bootstrap property, even during installation.
-    const SOURCE: &str = include_str!("temporal.js");
-    let run = || -> Result<()> {
-        let mut source = null_mut();
-        let mut factory = null_mut();
-        let mut native = null_mut();
-        let mut global = null_mut();
-        let mut flag = null_mut();
-        unsafe {
-            check(napi_create_string_utf8(
-                env,
-                SOURCE.as_ptr().cast(),
-                SOURCE.len(),
-                &mut source,
-            ))?;
-            check(napi_run_script(env, source, &mut factory))?;
-            check(napi_create_function(
-                env,
-                c"temporal".as_ptr(),
-                c"temporal".count_bytes(),
-                Some(invoke),
-                null_mut(),
-                &mut native,
-            ))?;
-            check(napi_get_global(env, &mut global))?;
-            check(napi_get_boolean(env, install, &mut flag))?;
-            let args = [native, flag];
-            check(napi_call_function(
-                env,
-                global,
-                factory,
-                args.len(),
-                args.as_ptr(),
-                result,
-            ))
+    let run = std::panic::catch_unwind(|| {
+        let mut raw = null_mut();
+        check(unsafe { unofficial_napi_get_realm_global(env, &mut raw) })?;
+        bindings::create(Js { env, raw }, install)
+    });
+    match finish(env, run) {
+        Ok(value) => {
+            unsafe { *result = value.raw };
+            Status::napi_ok
         }
-    };
-    match run() {
-        Ok(()) => Status::napi_ok,
-        Err(Error::Napi(status)) => status,
-        Err(Error::Temporal(_)) => Status::napi_generic_failure,
+        Err(status) => status,
     }
 }
 

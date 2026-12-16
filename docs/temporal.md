@@ -23,12 +23,14 @@ target_link_libraries(my_host PRIVATE napi_temporal napi_quickjs)
 For V8, enable `NAPI_BUILD_V8` and link `napi_temporal napi_v8`. The build
 uses Cargo with the separate [Temporal manifest](../extensions/temporal/Cargo.toml) and
 lockfile. The default engine builds leave the extension disabled and require
-no Rust toolchain for it. The archive has no Wasmer dependency.
+no Rust toolchain for it. The archive has no Wasmer dependency. Build the
+extension and its provider from the same checkout so that the native callback
+and realm helpers are available.
 
 Once the host has created the environment, call the installer on the owner
 thread in an active handle scope. For a second [realm](realms.md), enter
 that realm and repeat the call. Install before running application code so
-the factory captures the realm's original intrinsics.
+the bindings capture the realm's original intrinsics.
 
 ```c
 #include "napi_temporal.h"
@@ -38,10 +40,14 @@ napi_status initialize_realm(napi_env env) {
 }
 ```
 
-The installer defines a non-enumerable `globalThis.Temporal` and adds
-`Date.prototype.toTemporalInstant` if missing. It leaves a realm with a
-defined `Temporal` untouched, including a V8 realm with native Temporal.
-If installation throws, the exception remains pending on the environment.
+The installer defines a non-enumerable, lazy `globalThis.Temporal` and adds
+a lazy `Date.prototype.toTemporalInstant` if missing. The first read of
+`Temporal` or the first call to the Date method creates the namespace and its
+constructors. Reading a property descriptor can also trigger initialization.
+Repeated installation leaves pending lazy properties alone. A realm with
+an existing, defined `Temporal`, including V8's own implementation, is left
+untouched. If installation throws, the exception remains pending on the
+environment.
 
 To use Boa's implementation alongside an existing Temporal or export it from
 a module without changing any globals, use the factory instead.
@@ -55,9 +61,10 @@ napi_status export_temporal(napi_env env, napi_value exports) {
 }
 ```
 
-Each factory call creates a distinct namespace with its own constructors and
-private fields. Keep one namespace per realm if objects need to share the
-same brands. The returned handle follows ordinary N-API scope rules.
+Each `napi_temporal_create` call immediately builds a distinct namespace with
+its own constructors and private fields. Keep one namespace per realm if
+objects need to share the same brands. The returned handle follows ordinary
+N-API scope rules.
 
 ## Behavior and limits
 
@@ -70,13 +77,18 @@ start.add({ hours: 24 }).hour; // 2
 start.toInstant().epochNanoseconds; // bigint
 ```
 
-The [embedded factory](../extensions/temporal/src/temporal.js) supplies constructors,
-prototype descriptors, type checks and JavaScript coercions. It passes
-primitive records and private handles to a native callback. The provider
-must support `napi_run_script`, BigInt, class private fields, and external
-ArrayBuffers. The buffers act as private lifetime handles. The Rust values
-are outside the visible byte range. Environment teardown detaches the
-buffers before freeing the values.
+The [native bindings](../extensions/temporal/src/bindings.rs) create the
+constructors, methods and accessors. [Rust conversions](../extensions/temporal/src/convert.rs)
+implement argument coercions and property access order. No JavaScript source
+is loaded, compiled or evaluated by the extension.
+
+The provider traces each callback's capture, so a borrowed method keeps
+its namespace alive and unreachable cycles can be collected. Each namespace
+has a private WeakMap from instances to opaque external handles. Those handles
+identify Rust values on the owner thread. Finalizers release the values when
+the corresponding objects are collected or the environment is released.
+Copying an object's properties or wrapping it in a proxy does not transfer
+its Temporal brand.
 
 The extension covers the core ECMAScript API. `toLocaleString()` uses the
 standard fallback string representation. The extension does not patch

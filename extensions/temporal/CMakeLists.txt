@@ -1,4 +1,4 @@
-# A separate archive so a host can link it with any Node-API provider.
+# One archive shared by the V8 and QuickJS providers.
 find_program(NAPI_TEMPORAL_CARGO cargo REQUIRED)
 set(_cargo_target "${CMAKE_CURRENT_BINARY_DIR}/target")
 set(_archive "${_cargo_target}/release/${CMAKE_STATIC_LIBRARY_PREFIX}napi_temporal${CMAKE_STATIC_LIBRARY_SUFFIX}")
@@ -6,7 +6,7 @@ add_custom_command(
   OUTPUT "${_archive}"
   COMMAND "${NAPI_TEMPORAL_CARGO}" build --release --locked --target-dir "${_cargo_target}"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-  DEPENDS Cargo.toml Cargo.lock src/lib.rs src/napi.rs src/fields.rs src/parse.rs src/temporal.js
+  DEPENDS Cargo.toml Cargo.lock src/lib.rs src/napi.rs src/fields.rs src/parse.rs src/bindings.rs src/convert.rs
   VERBATIM
 )
 add_custom_target(napi_temporal_build ALL DEPENDS "${_archive}")
