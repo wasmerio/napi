@@ -99,7 +99,8 @@ target_include_directories(${_napi_test_prefix}_gtest
 )
 
 function(add_fixture_test target_name)
-  foreach(_src IN LISTS ARGN)
+  cmake_parse_arguments(PARSE_ARGV 1 fixture "" "" "LIBRARIES")
+  foreach(_src IN LISTS fixture_UNPARSED_ARGUMENTS)
     if(_src MATCHES "^runners/")
       set(_runner_path "${CMAKE_CURRENT_SOURCE_DIR}/${_src}")
       if(NOT EXISTS "${_runner_path}")
@@ -110,7 +111,7 @@ function(add_fixture_test target_name)
     endif()
   endforeach()
 
-  add_executable(${target_name} ${ARGN})
+  add_executable(${target_name} ${fixture_UNPARSED_ARGUMENTS})
   target_include_directories(${target_name}
     PRIVATE
       "${_napi_gtest_root}"
@@ -125,6 +126,7 @@ function(add_fixture_test target_name)
   target_link_libraries(${target_name}
     PRIVATE
       ${_napi_test_prefix}_gtest
+      ${fixture_LIBRARIES}
       ${_napi_test_engine_target}
   )
   # Built with NAPI_PROVIDE_NODE_API off (inside Edge.js), the provider leaves
@@ -177,6 +179,15 @@ function(add_fixture_test target_name)
     TEST_PREFIX "${_napi_test_prefix}.${target_name}."
   )
 endfunction()
+
+if(TARGET napi_temporal)
+  add_fixture_test(${_napi_test_prefix}_test_temporal runners/test_temporal.cc LIBRARIES napi_temporal)
+  set(NAPI_TEMPORAL_TEST262_ROOT "" CACHE PATH "Optional Test262 checkout for Temporal conformance tests")
+  if(NAPI_TEMPORAL_TEST262_ROOT)
+    target_compile_definitions(${_napi_test_prefix}_test_temporal PRIVATE
+      NAPI_TEMPORAL_TEST262_ROOT="${NAPI_TEMPORAL_TEST262_ROOT}")
+  endif()
+endif()
 
 add_fixture_test(${_napi_test_prefix}_test_2
   runners/test_2_function_arguments.cc

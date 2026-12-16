@@ -12,6 +12,7 @@ jobs:
     name: quickjs-native-linux
     runs-on: ubuntu-latest
     env:
+      EXTRA_CMAKE_ARGS: -DNAPI_BUILD_TEMPORAL=ON
       SCCACHE_GHA_ENABLED: "true"
       CC: clang
       CXX: clang++

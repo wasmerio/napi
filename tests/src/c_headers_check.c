@@ -2,6 +2,7 @@
  * included (the wasm32 wire layouts in unofficial_napi_wasm32_abi.h). Built
  * as an object library: compiling it is the check. */
 #include "js_native_api.h"
+#include "napi_temporal.h"
 #include "node_api.h"
 #include "unofficial_napi.h"
 

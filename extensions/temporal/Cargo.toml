@@ -1,0 +1,16 @@
+[package]
+name = "napi-temporal"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+napi-sys = { version = "2.4", features = ["napi8"] }
+temporal_rs = { version = "0.2.6", features = ["float64_representable_durations"] }
+
+# The extension also builds outside a Wasmer checkout.
+[workspace]
