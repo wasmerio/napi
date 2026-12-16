@@ -658,6 +658,12 @@ extern "C"
     napi_view_layout__ layout;
     if (!env->view_layout(local, &layout))
       return napi_quickjs_set_last_error(env, napi_generic_failure, "Failed to get typed array info");
+    if (data != nullptr && layout.remote)
+    {
+      JS_FreeValue(env->context(), layout.buffer);
+      *data = nullptr;
+      return napi_quickjs_set_last_error(env, napi_generic_failure, "Remote storage requires a buffer lease");
+    }
     const size_t byte_len = layout.byte_length;
     JSValue abuf = layout.buffer;
 
@@ -1392,6 +1398,11 @@ extern "C"
 
     JSValue value = napi_quickjs_value_inner(env, arraybuffer);
     size_t len = 0;
+    if (data != nullptr && JS_IsHostArrayBuffer(env->context(), value))
+    {
+      *data = nullptr;
+      return napi_quickjs_set_last_error(env, napi_generic_failure, "Remote storage requires a buffer lease");
+    }
     uint8_t *ptr = JS_GetArrayBuffer(env->context(), &len, value);
     if (ptr == nullptr && len == 0 && JS_HasException(env->context()))
     {
@@ -1543,6 +1554,12 @@ extern "C"
     napi_view_layout__ layout;
     if (!env->view_layout(view, &layout))
       return napi_quickjs_set_last_error(env, napi_generic_failure, "Failed to get DataView info");
+    if (data != nullptr && layout.remote)
+    {
+      JS_FreeValue(env->context(), layout.buffer);
+      *data = nullptr;
+      return napi_quickjs_set_last_error(env, napi_generic_failure, "Remote storage requires a buffer lease");
+    }
     JSValue buffer_val = layout.buffer;
     if (byte_length != nullptr)
       *byte_length = layout.byte_length;

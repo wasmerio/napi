@@ -23,6 +23,12 @@ napi_value Str(napi_env env, const char* value) {
   return out;
 }
 
+napi_value Str(napi_env env, const char* value, size_t length) {
+  napi_value out = nullptr;
+  if (napi_create_string_utf8(env, value, length, &out) != napi_ok) return nullptr;
+  return out;
+}
+
 napi_value Sym(napi_env env, const char* value) {
   napi_value desc = Str(env, value);
   if (desc == nullptr) return nullptr;
@@ -955,6 +961,26 @@ globalThis.Function = function Function() {
   int32_t answer = 0;
   ASSERT_EQ(napi_get_value_int32(s.env, fn_result, &answer), napi_ok);
   EXPECT_EQ(answer, 42);
+}
+
+TEST_F(Test65UnofficialContextify, BytecodeCompilePreservesEmbeddedNul) {
+  EnvScope s(runtime_.get());
+
+  constexpr char source[] = "export const value = `left\0right`;";
+  napi_value undef = nullptr;
+  ASSERT_EQ(napi_get_undefined(s.env, &undef), napi_ok);
+  unofficial_napi_bytecode_open_options open_options{};
+  open_options.size = sizeof(open_options);
+  open_options.version = UNOFFICIAL_NAPI_BYTECODE_OPEN_OPTIONS_VERSION;
+  open_options.source_text = Str(s.env, source, sizeof(source) - 1);
+  open_options.filename = Str(s.env, "embedded-nul.mjs");
+  open_options.shape = unofficial_napi_bytecode_shape_module;
+  open_options.params_or_undefined = undef;
+  open_options.host_defined_option_id = Sym(s.env, "hdo");
+  unofficial_napi_bytecode_open_result open_result{};
+  ASSERT_EQ(unofficial_napi_bytecode_open(s.env, &open_options, &open_result), napi_ok);
+  ASSERT_NE(open_result.bytecode, nullptr);
+  EXPECT_EQ(unofficial_napi_bytecode_release(s.env, open_result.bytecode), napi_ok);
 }
 
 TEST_F(Test65UnofficialContextify, CompileFunctionAcceptsHashbangBody) {

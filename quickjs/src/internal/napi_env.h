@@ -10,6 +10,7 @@
 #include "napi_contextify.h"
 #include "napi_deferred.h"
 #include "napi_env_cleanup_hook.h"
+#include "napi_extension_message.h"
 #include "napi_external_backing_store_hint.h"
 #include "napi_module_wrap.h"
 #include "napi_promises.h"
@@ -35,8 +36,9 @@ struct napi_runtime_interrupts__;
 struct napi_view_layout__
 {
   JSValue buffer = JS_UNDEFINED;
-  // Null when the buffer is detached.
+  // Null when detached or when only the host can address the bytes.
   uint8_t *data = nullptr;
+  bool remote = false;
   size_t byte_offset = 0;
   size_t byte_length = 0;
 };
@@ -203,6 +205,14 @@ struct napi_env__
   bool attach_embedder_hooks(const unofficial_napi_env_hooks &hooks);
   // unofficial_napi_set_env_cleanup_callback: false if another is set.
   bool set_embedder_cleanup(unofficial_napi_env_cleanup_callback callback, void *data);
+  struct extension_entry {
+    const napi_extension::descriptor *key;
+    void *state;
+  };
+  bool register_extension(const napi_extension::descriptor *key, void *state);
+  void *extension_state(const napi_extension::descriptor *key) const;
+  const std::vector<extension_entry> &extensions() const { return extensions_; }
+  const quickjs::detail::napi_extension_message__ &extension_messages() const { return extension_messages_; }
 
   // At release: drops the exception a hook or finalizer left pending.
   void drop_finalizer_exception();
@@ -273,6 +283,8 @@ private:
   // The embedder's part of the release.
   unofficial_napi_env_cleanup_callback embedder_cleanup_callback_ = nullptr;
   void *embedder_cleanup_data_ = nullptr;
+  std::vector<extension_entry> extensions_;
+  quickjs::detail::napi_extension_message__ extension_messages_;
 
   // Hints whose finalizers have yet to run, the most recent first. Declared
   // before the hints' allocator, so it is destroyed after every hint.

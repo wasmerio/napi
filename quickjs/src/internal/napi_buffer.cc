@@ -241,6 +241,11 @@ napi_status napi_buffer__::get_buffer_info(JSValueConst value, void **data, size
   if (!env_->view_layout(value, &layout))
     return napi_quickjs_set_last_error(env_, napi_invalid_arg, "Invalid argument");
   JS_FreeValue(context_, layout.buffer);
+  if (data != nullptr && layout.remote)
+  {
+    *data = nullptr;
+    return napi_quickjs_set_last_error(env_, napi_generic_failure, "Remote storage requires a buffer lease");
+  }
   if (data != nullptr)
     *data = layout.data;
   if (length != nullptr)

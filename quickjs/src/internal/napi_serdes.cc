@@ -4,11 +4,13 @@
 #include "internal/napi_shared_array_buffer.h"
 #include "internal/napi_util.h"
 #include "internal/napi_value.h"
+#include "internal/napi_extension_message.h"
 #include "node_api.h"
 
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <utility>
 #include <vector>
 
 namespace quickjs::detail
@@ -30,6 +32,7 @@ namespace quickjs::detail
         size_t sab_tab_len = 0;
         uint8_t **sab_tab = nullptr;
         uint8_t *bytes = nullptr;
+        napi_extension_message__::decoder_list decoders;
     };
 
     // Brief: ReadBytesFromArrayBufferLike belongs to the serdes compatibility layer.
@@ -65,6 +68,15 @@ namespace quickjs::detail
         napi_view_layout__ layout;
         if (env->view_layout(input, &layout))
         {
+            if (layout.remote)
+            {
+                bytes_out->resize(layout.byte_length);
+                const bool ok = layout.byte_length == 0 ||
+                    JS_HostReadArrayBuffer(ctx, layout.buffer, layout.byte_offset,
+                                           bytes_out->data(), layout.byte_length) == 0;
+                JS_FreeValue(ctx, layout.buffer);
+                return ok;
+            }
             JS_FreeValue(ctx, layout.buffer);
             if (layout.byte_length == 0)
                 bytes_out->clear();
@@ -677,9 +689,31 @@ namespace quickjs::detail
     {
         if (!napi_util__::check_env(env) || value == nullptr || payload_out == nullptr)
             return napi_invalid_arg;
+        JSContext *ctx = napi_util__::context(env);
+        napi_extension_message__::decoder_list decoders;
+        // Keep the snapshot alive through dup_data(), then release it even
+        // when the caller uses a long-lived scope.
+        struct snapshot_guard
+        {
+            napi_env env;
+            napi_value snapshot = nullptr;
+            ~snapshot_guard()
+            {
+                if (snapshot)
+                    env->delete_value_from_current_scope(snapshot);
+            }
+        } guard{env};
+        const auto &messages = env->extension_messages();
+        if (messages.enabled() && JS_IsObject(napi_quickjs_value_inner(env, value)))
+        {
+            napi_status status = messages.encode(env, value, decoders, &guard.snapshot);
+            if (status != napi_ok)
+                return status;
+            value = guard.snapshot;
+        }
         size_t size = 0;
         JSSABTab sab_tab{};
-        uint8_t *bytes = JS_WriteObject2(napi_util__::context(env),
+        uint8_t *bytes = JS_WriteObject2(ctx,
                                          &size,
                                          napi_quickjs_value_inner(env, value),
                                          JS_WRITE_OBJ_SAB | JS_WRITE_OBJ_REFERENCE,
@@ -694,6 +728,7 @@ namespace quickjs::detail
             return napi_generic_failure;
         }
         payload->length = size;
+        payload->decoders = std::move(decoders);
         payload->sab_tab_len = 0;
         payload->sab_tab = nullptr;
         payload->bytes = nullptr;
@@ -747,7 +782,18 @@ namespace quickjs::detail
         js_free(napi_util__::context(env), sab_tab.tab);
         if (JS_IsException(value))
             return napi_pending_exception;
-        return napi_util__::wrap_owned(env, value, result_out);
+        napi_value output = nullptr;
+        napi_status status = napi_util__::wrap_owned(env, value, &output);
+        if (status != napi_ok)
+            return status;
+        if (!serialized->decoders.empty())
+        {
+            status = env->extension_messages().decode(env, output, serialized->decoders, result_out);
+            env->delete_value_from_current_scope(output);
+            return status;
+        }
+        *result_out = output;
+        return napi_ok;
     }
 
     void napi_serdes__::release_serialized_value(void *payload)

@@ -71,6 +71,8 @@ add_library(napi_quickjs STATIC
   src/internal/napi_deferred.cc
   src/internal/napi_env.cc
   src/internal/napi_env_cleanup_hook.cc
+  src/internal/napi_extension.cc
+  src/internal/napi_extension_message.cc
   src/internal/napi_external.cc
   src/internal/napi_external_backing_store_hint.cc
   src/internal/napi_function.cc

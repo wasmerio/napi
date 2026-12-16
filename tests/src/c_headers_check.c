@@ -3,6 +3,7 @@
  * as an object library: compiling it is the check. */
 #include "js_native_api.h"
 #include "napi_temporal.h"
+#include "napi_webassembly.h"
 #include "node_api.h"
 #include "unofficial_napi.h"
 

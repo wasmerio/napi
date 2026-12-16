@@ -304,6 +304,7 @@ void napi_env__::prepare_teardown()
   buffers_.teardown();
   if (context_ != nullptr)
   {
+    extension_messages_.teardown(context_);
     JS_FreeValue(context_, date_get_time_);
     JS_FreeValue(context_, bigint_constructor_);
     JS_FreeValue(context_, to_primitive_symbol_);
@@ -552,7 +553,11 @@ bool napi_env__::view_layout(JSValueConst view, napi_view_layout__ *layout) cons
     {
       layout->byte_offset = static_cast<size_t>(offset);
       layout->byte_length = static_cast<size_t>(length);
-      layout->data += layout->byte_offset;
+      layout->remote = JS_IsHostArrayBuffer(context_, layout->buffer);
+      if (layout->remote)
+        layout->data = nullptr;
+      else
+        layout->data += layout->byte_offset;
     }
   }
   else
@@ -883,6 +888,35 @@ void napi_env__::set_instance_data(void *data, napi_finalize finalize_cb, void *
   instance_data_ = data;
   instance_data_finalize_cb_ = finalize_cb;
   instance_data_finalize_hint_ = finalize_hint;
+}
+
+bool napi_env__::register_extension(const napi_extension::descriptor *key, void *state)
+{
+  if (!key || !state || extension_state(key) || !key->destroy ||
+      (key->serialize && !key->deserialize))
+    return false;
+  if (key->serialize && !extension_messages_.initialize(context()))
+    return false;
+  // Each hook pops its own entry in LIFO cleanup order. Unregister before
+  // destroying state, since destruction may run finalizers.
+  const napi_cleanup_hook hook = [](void *arg) {
+    auto &entries = static_cast<napi_env__ *>(arg)->extensions_;
+    const auto entry = entries.back();
+    entries.pop_back();
+    entry.key->destroy(entry.state);
+  };
+  if (add_cleanup_hook(hook, this) != napi_ok)
+    return false;
+  extensions_.push_back({key, state});
+  return true;
+}
+
+void *napi_env__::extension_state(const napi_extension::descriptor *key) const
+{
+  for (const auto &entry : extensions_)
+    if (entry.key == key)
+      return entry.state;
+  return nullptr;
 }
 
 napi_status napi_env__::add_cleanup_hook(napi_cleanup_hook hook, void *arg)
