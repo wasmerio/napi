@@ -195,6 +195,10 @@ struct napi_env__
   bool attach_embedder_hooks(const unofficial_napi_env_hooks &hooks);
   // unofficial_napi_set_env_cleanup_callback: false if another is set.
   bool set_embedder_cleanup(unofficial_napi_env_cleanup_callback callback, void *data);
+  // napi's WebAssembly module's state (lib/src/webassembly), destroyed by
+  // `destroy` as the env's cleanup hooks run at its release. False if set.
+  bool set_webassembly_state(void *state, void (*destroy)(void *state));
+  void *webassembly_state() const;
 
   // At release: drops the exception a hook or finalizer left pending.
   void drop_finalizer_exception();
@@ -261,6 +265,8 @@ private:
   // The embedder's part of the release.
   unofficial_napi_env_cleanup_callback embedder_cleanup_callback_ = nullptr;
   void *embedder_cleanup_data_ = nullptr;
+  void *webassembly_state_ = nullptr;
+  void (*webassembly_state_destroy_)(void *state) = nullptr;
 
   // Hints whose finalizers have yet to run, the most recent first. Declared
   // before the hints' allocator, so it is destroyed after every hint.

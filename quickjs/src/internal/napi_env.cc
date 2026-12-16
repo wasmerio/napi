@@ -827,6 +827,33 @@ void napi_env__::set_instance_data(void *data, napi_finalize finalize_cb, void *
   instance_data_finalize_hint_ = finalize_hint;
 }
 
+bool napi_env__::set_webassembly_state(void *state, void (*destroy)(void *state))
+{
+  if (webassembly_state_ != nullptr || state == nullptr)
+    return false;
+  // A cleanup hook, so the state goes before the release finalizes the
+  // WebAssembly objects still alive, which then no longer reach it.
+  const napi_cleanup_hook hook = [](void *arg) {
+    auto *env = static_cast<napi_env__ *>(arg);
+    void *owned = env->webassembly_state_;
+    auto *destroy_state = env->webassembly_state_destroy_;
+    env->webassembly_state_ = nullptr;
+    env->webassembly_state_destroy_ = nullptr;
+    if (owned != nullptr && destroy_state != nullptr)
+      destroy_state(owned);
+  };
+  if (add_cleanup_hook(hook, this) != napi_ok)
+    return false;
+  webassembly_state_ = state;
+  webassembly_state_destroy_ = destroy;
+  return true;
+}
+
+void *napi_env__::webassembly_state() const
+{
+  return webassembly_state_;
+}
+
 napi_status napi_env__::add_cleanup_hook(napi_cleanup_hook hook, void *arg)
 {
   auto *entry = napi_env_cleanup_hook__::create(this, hook, arg);

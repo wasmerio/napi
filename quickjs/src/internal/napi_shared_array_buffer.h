@@ -7,7 +7,7 @@
 #include <cstddef>
 
 #include "js_native_api.h"
-#include "unofficial_napi.h"
+#include "webassembly/napi_webassembly.h"
 
 namespace quickjs::detail
 {
@@ -25,15 +25,12 @@ namespace quickjs::detail
                                       void *ptr,
                                       napi_finalize finalize_cb,
                                       void *finalize_hint);
-        static bool register_host(napi_env env,
-                                  void *ptr,
-                                  unofficial_napi_host_buffer_read_cb read_cb,
-                                  unofficial_napi_host_buffer_write_cb write_cb,
-                                  unofficial_napi_host_buffer_atomic_cb atomic_cb,
-                                  unofficial_napi_host_buffer_wait_cb wait_cb,
-                                  unofficial_napi_host_buffer_notify_cb notify_cb,
-                                  napi_finalize finalize_cb,
-                                  void *callback_hint);
+        // `ptr` names memory the process cannot address; `ops` reach it.
+        static bool register_remote(napi_env env,
+                                    void *ptr,
+                                    const napi_webassembly::remote_memory_ops *ops,
+                                    napi_finalize finalize_cb,
+                                    void *hint);
         static void unregister_external(napi_env env,
                                         void *ptr,
                                         napi_finalize finalize_cb,

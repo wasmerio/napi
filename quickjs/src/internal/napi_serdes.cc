@@ -4,6 +4,7 @@
 #include "internal/napi_shared_array_buffer.h"
 #include "internal/napi_util.h"
 #include "internal/napi_value.h"
+#include "internal/napi_webassembly_engine.h"
 #include "node_api.h"
 
 #include <cstdlib>
@@ -679,10 +680,14 @@ namespace quickjs::detail
             return napi_invalid_arg;
         size_t size = 0;
         JSSABTab sab_tab{};
+        // Declared first, so it goes last: after the payload holds the
+        // buffers of the carriers it holds.
+        napi_webassembly_writer__ webassembly(env);
         uint8_t *bytes = JS_WriteObject2(napi_util__::context(env),
                                          &size,
                                          napi_quickjs_value_inner(env, value),
-                                         JS_WRITE_OBJ_SAB | JS_WRITE_OBJ_REFERENCE,
+                                         JS_WRITE_OBJ_SAB | JS_WRITE_OBJ_REFERENCE |
+                                             webassembly.flags(),
                                          &sab_tab);
         if (bytes == nullptr)
             return napi_generic_failure;
@@ -742,7 +747,8 @@ namespace quickjs::detail
         JSValue value = JS_ReadObject2(napi_util__::context(env),
                                        serialized->bytes,
                                        serialized->length,
-                                       JS_READ_OBJ_SAB | JS_READ_OBJ_REFERENCE,
+                                       JS_READ_OBJ_SAB | JS_READ_OBJ_REFERENCE |
+                                           napi_webassembly_read_flags(env),
                                        &sab_tab);
         js_free(napi_util__::context(env), sab_tab.tab);
         if (JS_IsException(value))

@@ -22,11 +22,8 @@ namespace quickjs::detail
         {
             size_t ref_count = 0;
             std::vector<ExternalOwner> owners;
-            unofficial_napi_host_buffer_read_cb read_cb = nullptr;
-            unofficial_napi_host_buffer_write_cb write_cb = nullptr;
-            unofficial_napi_host_buffer_atomic_cb atomic_cb = nullptr;
-            unofficial_napi_host_buffer_wait_cb wait_cb = nullptr;
-            unofficial_napi_host_buffer_notify_cb notify_cb = nullptr;
+            // Set for memory the process cannot address.
+            const napi_webassembly::remote_memory_ops *ops = nullptr;
             void *callback_hint = nullptr;
         };
 
@@ -167,30 +164,23 @@ namespace quickjs::detail
         return true;
     }
 
-    bool napi_shared_array_buffer__::register_host(
+    bool napi_shared_array_buffer__::register_remote(
         napi_env env,
         void *ptr,
-        unofficial_napi_host_buffer_read_cb read_cb,
-        unofficial_napi_host_buffer_write_cb write_cb,
-        unofficial_napi_host_buffer_atomic_cb atomic_cb,
-        unofficial_napi_host_buffer_wait_cb wait_cb,
-        unofficial_napi_host_buffer_notify_cb notify_cb,
+        const napi_webassembly::remote_memory_ops *ops,
         napi_finalize finalize_cb,
-        void *callback_hint)
+        void *hint)
     {
-        if (ptr == nullptr || read_cb == nullptr || write_cb == nullptr)
+        if (ptr == nullptr || ops == nullptr || ops->read == nullptr ||
+            ops->write == nullptr)
             return false;
         std::lock_guard<std::mutex> lock(g_external_backings_mutex);
         auto &backing = g_external_backings[ptr];
-        if (backing.read_cb != nullptr || backing.write_cb != nullptr)
+        if (backing.ops != nullptr)
             return false;
-        backing.read_cb = read_cb;
-        backing.write_cb = write_cb;
-        backing.atomic_cb = atomic_cb;
-        backing.wait_cb = wait_cb;
-        backing.notify_cb = notify_cb;
-        backing.callback_hint = callback_hint;
-        backing.owners.push_back({env, finalize_cb, callback_hint});
+        backing.ops = ops;
+        backing.callback_hint = hint;
+        backing.owners.push_back({env, finalize_cb, hint});
         return true;
     }
 
@@ -241,21 +231,20 @@ namespace quickjs::detail
             return false;
         std::lock_guard<std::mutex> lock(g_external_backings_mutex);
         const auto it = g_external_backings.find(ptr);
-        return it != g_external_backings.end() && it->second.read_cb != nullptr &&
-               it->second.write_cb != nullptr;
+        return it != g_external_backings.end() && it->second.ops != nullptr;
     }
 
     int napi_shared_array_buffer__::read_host(void *, void *ptr, size_t offset,
                                                void *destination, size_t length)
     {
-        unofficial_napi_host_buffer_read_cb callback = nullptr;
+        decltype(napi_webassembly::remote_memory_ops::read) callback = nullptr;
         void *hint = nullptr;
         {
             std::lock_guard<std::mutex> lock(g_external_backings_mutex);
             const auto it = g_external_backings.find(ptr);
             if (it == g_external_backings.end())
                 return -1;
-            callback = it->second.read_cb;
+            callback = it->second.ops != nullptr ? it->second.ops->read : nullptr;
             hint = it->second.callback_hint;
         }
         return callback ? callback(hint, offset, destination, length) : -1;
@@ -264,14 +253,14 @@ namespace quickjs::detail
     int napi_shared_array_buffer__::write_host(void *, void *ptr, size_t offset,
                                                 const void *source, size_t length)
     {
-        unofficial_napi_host_buffer_write_cb callback = nullptr;
+        decltype(napi_webassembly::remote_memory_ops::write) callback = nullptr;
         void *hint = nullptr;
         {
             std::lock_guard<std::mutex> lock(g_external_backings_mutex);
             const auto it = g_external_backings.find(ptr);
             if (it == g_external_backings.end())
                 return -1;
-            callback = it->second.write_cb;
+            callback = it->second.ops != nullptr ? it->second.ops->write : nullptr;
             hint = it->second.callback_hint;
         }
         return callback ? callback(hint, offset, source, length) : -1;
@@ -281,14 +270,14 @@ namespace quickjs::detail
         void *, void *ptr, size_t offset, int operation, int width,
         uint64_t value, uint64_t replacement, uint64_t *result)
     {
-        unofficial_napi_host_buffer_atomic_cb callback = nullptr;
+        decltype(napi_webassembly::remote_memory_ops::atomic) callback = nullptr;
         void *hint = nullptr;
         {
             std::lock_guard<std::mutex> lock(g_external_backings_mutex);
             const auto it = g_external_backings.find(ptr);
             if (it == g_external_backings.end())
                 return -1;
-            callback = it->second.atomic_cb;
+            callback = it->second.ops != nullptr ? it->second.ops->atomic : nullptr;
             hint = it->second.callback_hint;
         }
         return callback ? callback(hint, offset, operation, width, value,
@@ -300,14 +289,14 @@ namespace quickjs::detail
         void *, void *ptr, size_t offset, int width, int64_t expected,
         int64_t timeout_nanos)
     {
-        unofficial_napi_host_buffer_wait_cb callback = nullptr;
+        decltype(napi_webassembly::remote_memory_ops::wait) callback = nullptr;
         void *hint = nullptr;
         {
             std::lock_guard<std::mutex> lock(g_external_backings_mutex);
             const auto it = g_external_backings.find(ptr);
             if (it == g_external_backings.end())
                 return -1;
-            callback = it->second.wait_cb;
+            callback = it->second.ops != nullptr ? it->second.ops->wait : nullptr;
             hint = it->second.callback_hint;
         }
         return callback ? callback(hint, offset, width, expected, timeout_nanos)
@@ -317,14 +306,14 @@ namespace quickjs::detail
     int napi_shared_array_buffer__::notify_host(void *, void *ptr,
                                                  size_t offset, uint32_t count)
     {
-        unofficial_napi_host_buffer_notify_cb callback = nullptr;
+        decltype(napi_webassembly::remote_memory_ops::notify) callback = nullptr;
         void *hint = nullptr;
         {
             std::lock_guard<std::mutex> lock(g_external_backings_mutex);
             const auto it = g_external_backings.find(ptr);
             if (it == g_external_backings.end())
                 return -1;
-            callback = it->second.notify_cb;
+            callback = it->second.ops != nullptr ? it->second.ops->notify : nullptr;
             hint = it->second.callback_hint;
         }
         return callback ? callback(hint, offset, count) : -1;

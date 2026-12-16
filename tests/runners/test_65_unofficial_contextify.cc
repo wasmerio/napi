@@ -967,20 +967,20 @@ TEST_F(Test65UnofficialContextify, BytecodeCompilePreservesEmbeddedNul) {
   EnvScope s(runtime_.get());
 
   constexpr char source[] = "export const value = `left\0right`;";
-  void* bytecode = nullptr;
-  ASSERT_EQ(unofficial_napi_bytecode_compile(s.env,
-                                             Str(s.env, source, sizeof(source) - 1),
-                                             Str(s.env, "embedded-nul.mjs"),
-                                             unofficial_napi_bytecode_shape_module,
-                                             nullptr,
-                                             nullptr,
-                                             0,
-                                             0,
-                                             &bytecode,
-                                             nullptr),
-            napi_ok);
-  ASSERT_NE(bytecode, nullptr);
-  EXPECT_EQ(unofficial_napi_bytecode_release(s.env, bytecode), napi_ok);
+  napi_value undef = nullptr;
+  ASSERT_EQ(napi_get_undefined(s.env, &undef), napi_ok);
+  unofficial_napi_bytecode_open_options open_options{};
+  open_options.size = sizeof(open_options);
+  open_options.version = UNOFFICIAL_NAPI_BYTECODE_OPEN_OPTIONS_VERSION;
+  open_options.source_text = Str(s.env, source, sizeof(source) - 1);
+  open_options.filename = Str(s.env, "embedded-nul.mjs");
+  open_options.shape = unofficial_napi_bytecode_shape_module;
+  open_options.params_or_undefined = undef;
+  open_options.host_defined_option_id = Sym(s.env, "hdo");
+  unofficial_napi_bytecode_open_result open_result{};
+  ASSERT_EQ(unofficial_napi_bytecode_open(s.env, &open_options, &open_result), napi_ok);
+  ASSERT_NE(open_result.bytecode, nullptr);
+  EXPECT_EQ(unofficial_napi_bytecode_release(s.env, open_result.bytecode), napi_ok);
 }
 
 TEST_F(Test65UnofficialContextify, CompileFunctionAcceptsHashbangBody) {
