@@ -101,6 +101,9 @@ properties in order and populate native fields directly. The
 otherwise the system time zone. Unrecognized names fall back to UTC.
 The extension loads no JavaScript source.
 
+The public Node-API headers are unchanged. The binding uses the providers’
+[private extension interface](../lib/src/napi_extension.h) for intrinsic
+lookup, BigInt conversion, own descriptors, accessors and captured functions.
 The provider traces each callback's capture, so a borrowed method keeps
 its namespace alive and unreachable cycles can be collected. Each instance
 owns a native Temporal value via `napi_wrap`. The

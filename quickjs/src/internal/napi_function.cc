@@ -1,4 +1,5 @@
 #include "internal/napi_function.h"
+#include "napi_extension.h"
 
 #include "internal/napi_callback_info.h"
 #include "internal/napi_env.h"
@@ -123,7 +124,7 @@ JSValue invoke_callback(JSContext *caller_ctx,
   if (!callback_scope.is_open())
     return JS_ThrowOutOfMemory(ctx);
 
-  unofficial_napi_capture capture{};
+  napi_extension::callback_capture capture{};
   if (captured)
   {
     capture.data = user_data;
@@ -351,7 +352,7 @@ napi_status napi_function__::create(napi_env env,
   return (*result == nullptr) ? napi_generic_failure : napi_ok;
 }
 
-napi_status NAPI_CDECL unofficial_napi_create_function_with_capture(
+napi_status napi_extension::create_function(
     napi_env env, const char *name, int arity, bool constructor,
     napi_callback cb, void *data, napi_value capture, napi_value *result)
 {

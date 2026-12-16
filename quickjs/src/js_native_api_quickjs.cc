@@ -6,6 +6,7 @@
 #include "internal/napi_set_property.h"
 #include "internal/napi_shared_array_buffer.h"
 #include "internal/napi_util.h"
+#include "napi_extension.h"
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -146,49 +147,29 @@ JSValue JS_NewStringLenNodeUtf8(JSContext *ctx, const char *str, size_t length)
       return napi_util__::fail_if_terminating((env), (env)->context());        \
   } while (0)
 
-extern "C"
+namespace napi_extension
 {
-  napi_status NAPI_CDECL napi_get_last_error_info(
-      node_api_basic_env env, const napi_extended_error_info **result)
-  {
-    if (result == nullptr)
-      return napi_invalid_arg;
-    auto *napiEnv = const_cast<napi_env>(env);
-    if (!napi_util__::check_env(napiEnv))
-      return napi_invalid_arg;
-    *result = napiEnv->last_error_info();
-    return napi_ok;
-  }
-
-  napi_status NAPI_CDECL napi_get_undefined(napi_env env, napi_value *result)
-  {
-    if (!napi_util__::check_env(env) || result == nullptr)
-      return napi_invalid_arg;
-    *result = env->wrap_value_in_current_scope(JS_UNDEFINED, true);
-    return (*result == nullptr) ? napi_generic_failure : napi_ok;
-  }
-
-  napi_status NAPI_CDECL napi_get_null(napi_env env, napi_value *result)
-  {
-    if (!napi_util__::check_env(env) || result == nullptr)
-      return napi_invalid_arg;
-    *result = env->wrap_value_in_current_scope(JS_NULL, true);
-    return (*result == nullptr) ? napi_generic_failure : napi_ok;
-  }
-
-  napi_status NAPI_CDECL unofficial_napi_get_well_known_symbol(
-      napi_env env, unofficial_napi_well_known_symbol symbol, napi_value *result)
+  napi_status get_intrinsic(
+      napi_env env, intrinsic which, napi_value *result)
   {
     if (!napi_util__::check_env(env) || !result) return napi_invalid_arg;
-    JSValueConst v = symbol == unofficial_napi_symbol_to_primitive ? env->to_primitive_symbol()
-                   : symbol == unofficial_napi_symbol_to_string_tag ? env->to_string_tag_symbol()
-                   : JS_UNDEFINED;
-    if (!JS_IsSymbol(v)) return napi_invalid_arg;
-    *result = env->wrap_value_in_current_scope(JS_DupValue(env->context(), v), true);
+    JSContext *ctx = env->context();
+    JSValue value;
+    if (which == intrinsic::global)
+      value = JS_GetGlobalObject(ctx);
+    else
+    {
+      JSValueConst symbol = which == intrinsic::to_primitive ? env->to_primitive_symbol()
+                          : which == intrinsic::to_string_tag ? env->to_string_tag_symbol()
+                          : JS_UNDEFINED;
+      if (!JS_IsSymbol(symbol)) return napi_invalid_arg;
+      value = JS_DupValue(ctx, symbol);
+    }
+    *result = env->wrap_value_in_current_scope(value, true);
     return *result ? napi_ok : napi_generic_failure;
   }
 
-  napi_status NAPI_CDECL unofficial_napi_primitive_to_bigint(
+  napi_status primitive_to_bigint(
       napi_env env, napi_value primitive, napi_value *result)
   {
     NAPI_QUICKJS_RETURN_IF_TERMINATING(env);
@@ -209,8 +190,8 @@ extern "C"
     return *result ? napi_ok : napi_generic_failure;
   }
 
-  napi_status NAPI_CDECL unofficial_napi_get_own_descriptor(
-      napi_env env, napi_value object, napi_value key, unofficial_napi_own_descriptor *out)
+  napi_status get_own_descriptor(
+      napi_env env, napi_value object, napi_value key, own_descriptor *out)
   {
     NAPI_QUICKJS_RETURN_IF_TERMINATING(env);
     if (!napi_util__::check_value(env, object) || !napi_util__::check_value(env, key) || !out)
@@ -247,7 +228,7 @@ extern "C"
     return out->value ? napi_ok : napi_generic_failure;
   }
 
-  napi_status NAPI_CDECL unofficial_napi_define_accessor(
+  napi_status define_accessor(
       napi_env env, napi_value object, napi_value key, napi_value getter, napi_value setter,
       napi_property_attributes attributes)
   {
@@ -276,13 +257,36 @@ extern "C"
     if (ok < 0) return napi_util__::return_pending_if_caught(env, "Cannot define accessor");
     return ok ? napi_ok : napi_generic_failure;
   }
+} // namespace napi_extension
 
-  napi_status NAPI_CDECL unofficial_napi_get_realm_global(napi_env env, napi_value *result)
+extern "C"
+{
+  napi_status NAPI_CDECL napi_get_last_error_info(
+      node_api_basic_env env, const napi_extended_error_info **result)
   {
-    if (!napi_util__::check_env(env) || !result)
+    if (result == nullptr)
       return napi_invalid_arg;
-    *result = env->wrap_value_in_current_scope(JS_GetGlobalObject(env->context()), true);
-    return *result ? napi_ok : napi_generic_failure;
+    auto *napiEnv = const_cast<napi_env>(env);
+    if (!napi_util__::check_env(napiEnv))
+      return napi_invalid_arg;
+    *result = napiEnv->last_error_info();
+    return napi_ok;
+  }
+
+  napi_status NAPI_CDECL napi_get_undefined(napi_env env, napi_value *result)
+  {
+    if (!napi_util__::check_env(env) || result == nullptr)
+      return napi_invalid_arg;
+    *result = env->wrap_value_in_current_scope(JS_UNDEFINED, true);
+    return (*result == nullptr) ? napi_generic_failure : napi_ok;
+  }
+
+  napi_status NAPI_CDECL napi_get_null(napi_env env, napi_value *result)
+  {
+    if (!napi_util__::check_env(env) || result == nullptr)
+      return napi_invalid_arg;
+    *result = env->wrap_value_in_current_scope(JS_NULL, true);
+    return (*result == nullptr) ? napi_generic_failure : napi_ok;
   }
 
   napi_status NAPI_CDECL napi_get_global(napi_env env, napi_value *result)

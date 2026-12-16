@@ -3,6 +3,7 @@
 // Shared N-API conversions, lifetime management and callback dispatch.
 // A captured state object keeps each factory's prototypes alive across callbacks.
 #define NAPI_EXPERIMENTAL
+#include "napi_extension.h"
 #include "napi_temporal.h"
 #include "unofficial_napi.h"
 #include "temporal_rs/Instant.hpp"
@@ -30,6 +31,7 @@
 
 namespace {
 using namespace temporal_rs;
+using napi_extension::intrinsic;
 using JS = napi_value;
 using Kind = AnyCalendarKind;
 using Overflow = ArithmeticOverflow;
@@ -150,7 +152,7 @@ struct Api {
     check(napi_define_properties(env, obj, 1, &d));
   }
   void tag(JS obj, std::string_view name) const {
-    define(obj, out(unofficial_napi_get_well_known_symbol, unofficial_napi_symbol_to_string_tag),
+    define(obj, out(napi_extension::get_intrinsic, intrinsic::to_string_tag),
            js(name), napi_configurable);
   }
   std::string text(JS v) const {
@@ -169,7 +171,7 @@ struct Api {
   }
   JS primitive(JS v, bool string_hint) const {
     if (!object(v)) return v;
-    auto symbol = out(unofficial_napi_get_well_known_symbol, unofficial_napi_symbol_to_primitive);
+    auto symbol = out(napi_extension::get_intrinsic, intrinsic::to_primitive);
     JS exotic = out(napi_get_property, v, symbol);
     if (!absent(exotic) && type(exotic) != napi_null) {
       if (type(exotic) != napi_function) type_error();
@@ -189,7 +191,7 @@ struct Api {
     type_error();
   }
   I128Nanoseconds nanos(JS v) const {
-    auto bigint = out(unofficial_napi_primitive_to_bigint, primitive(v, false));
+    auto bigint = out(napi_extension::primitive_to_bigint, primitive(v, false));
     uint64_t words[2]{};
     int negative = 0;
     size_t n = 2;
@@ -274,7 +276,7 @@ JS NAPI_CDECL invoke(napi_env env, napi_callback_info info) {
     void* raw = nullptr;
     check(napi_get_cb_info(env, info, &count, c.args, &c.self, &raw));
     if (!raw || !c.self) type_error();
-    auto* capture = static_cast<unofficial_napi_capture*>(raw);
+    auto* capture = static_cast<napi_extension::callback_capture*>(raw);
     auto& entry = *static_cast<const Entry*>(capture->data);
     c.state = capture->value;
     if (entry.role == Entry::Constructor) {
@@ -305,7 +307,7 @@ JS function(Api api, JS state, const Entry& entry) {
   auto name =
       entry.role == Entry::Getter ? std::string("get ") + entry.name : std::string(entry.name);
   // Only immutable, process-lifetime entries are captured by native functions.
-  return api.out(unofficial_napi_create_function_with_capture, name.c_str(), entry.length,
+  return api.out(napi_extension::create_function, name.c_str(), entry.length,
                  entry.role == Entry::Constructor, invoke, const_cast<Entry*>(&entry), state);
 }
 }  // namespace

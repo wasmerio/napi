@@ -940,53 +940,6 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_get_own_non_index_prope
     uint32_t filter_bits,
     napi_value* result_out);
 
-// Native host helpers for built-ins. No lookup on the current global.
-typedef enum {
-  unofficial_napi_symbol_to_primitive,
-  unofficial_napi_symbol_to_string_tag
-} unofficial_napi_well_known_symbol;
-NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_get_well_known_symbol(
-    napi_env env, unofficial_napi_well_known_symbol symbol, napi_value* result);
-
-// Apply ToBigInt after ToPrimitive. Objects are invalid arguments. Numbers
-// throw TypeError, including when the supplied number is integral.
-NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_primitive_to_bigint(
-    napi_env env, napi_value primitive, napi_value* result);
-
-// A complete own descriptor. A data property has a value, an accessor has
-// getter/setter handles (JS undefined for a missing half). All handles are
-// null for an absent property. Accessors can retain native function captures
-// unlike the callback pointers of napi_property_descriptor.
-typedef struct {
-  napi_value value;
-  napi_value getter;
-  napi_value setter;
-  napi_property_attributes attributes;
-} unofficial_napi_own_descriptor;
-NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_get_own_descriptor(
-    napi_env env, napi_value object, napi_value key, unofficial_napi_own_descriptor* out);
-NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_define_accessor(
-    napi_env env, napi_value object, napi_value key, napi_value getter, napi_value setter,
-    napi_property_attributes attributes);
-
-// The actual current realm global, even when napi_get_global reports
-// a sandbox. For native hosts installing built-ins before running scripts.
-NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_get_realm_global(
-    napi_env env, napi_value* result);
-
-// A native function closing over a JS value. The engine traces the edge
-// from the function to the capture, including cycles. napi_get_cb_info's
-// data is a pointer to this pair valid only for the current callback.
-// Native hosts only. name is a NUL-terminated UTF-8 string. arity is
-// 0..255. Only functions created with constructor=true accept new.
-typedef struct {
-  void* data;
-  napi_value value;
-} unofficial_napi_capture;
-NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_create_function_with_capture(
-    napi_env env, const char* name, int arity, bool constructor,
-    napi_callback callback, void* data, napi_value capture, napi_value* result);
-
 // Wasmer extension for methods and accessors in napi_define_properties
 // and napi_define_class (V8 and host JS). Omit it for constructor callbacks.
 // Keep the bit below napi_static so combinations remain representable by

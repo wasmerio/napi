@@ -816,7 +816,7 @@ void CapturedFunctionTrampoline(const v8::FunctionCallbackInfo<v8::Value>& info)
   if (payload == nullptr || payload->env == nullptr || payload->cb == nullptr) return;
   napi_env env = payload->env;
   napi_realm_frame_scope__ frame(env, payload->realm);
-  unofficial_napi_capture capture{payload->data, napi_v8_wrap_value(env, value)};
+  napi_extension::callback_capture capture{payload->data, napi_v8_wrap_value(env, value)};
   if (!capture.value) return;
   napi_callback_payload__ local{env, payload->cb, &capture, payload->realm, {}};
   napi_function_callback_info__ cbinfo(info, &local);
@@ -1367,107 +1367,6 @@ napi_status NAPI_CDECL napi_get_null(napi_env env, napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
   *result = napi_v8_wrap_value(env, v8::Null(env->isolate));
   return napi_v8_clear_last_error(env);
-}
-
-napi_status NAPI_CDECL unofficial_napi_get_well_known_symbol(
-    napi_env env, unofficial_napi_well_known_symbol symbol, napi_value* result) {
-  if (!CheckEnv(env) || !result) return napi_invalid_arg;
-  v8::Local<v8::Symbol> value;
-  switch (symbol) {
-    case unofficial_napi_symbol_to_primitive: value = v8::Symbol::GetToPrimitive(env->isolate); break;
-    case unofficial_napi_symbol_to_string_tag: value = v8::Symbol::GetToStringTag(env->isolate); break;
-    default: return napi_invalid_arg;
-  }
-  *result = napi_v8_wrap_value(env, value);
-  return *result ? napi_ok : napi_generic_failure;
-}
-
-napi_status NAPI_CDECL unofficial_napi_primitive_to_bigint(
-    napi_env env, napi_value primitive, napi_value* result) {
-  NAPI_V8_RETURN_IF_TERMINATING(env);
-  if (!CheckValue(env, primitive) || !result) return napi_invalid_arg;
-  auto input = napi_v8_unwrap_value(primitive);
-  if (input->IsObject() || input->IsExternal()) return napi_invalid_arg;
-  v8::TryCatch tc(env->isolate);
-  v8::Local<v8::BigInt> out;
-  if (!input->ToBigInt(env->context()).ToLocal(&out))
-    return ReturnPendingIfCaught(env, tc, "BigInt conversion failed");
-  *result = napi_v8_wrap_value(env, out);
-  return *result ? napi_ok : napi_generic_failure;
-}
-
-napi_status NAPI_CDECL unofficial_napi_get_own_descriptor(
-    napi_env env, napi_value object, napi_value key, unofficial_napi_own_descriptor* out) {
-  NAPI_V8_RETURN_IF_TERMINATING(env);
-  if (!CheckValue(env, object) || !key || !out) return napi_invalid_arg;
-  *out = {};
-  auto target = napi_v8_unwrap_value(object);
-  auto name = napi_v8_unwrap_value(key);
-  if (!target->IsObject()) return napi_object_expected;
-  if (!name->IsName()) return napi_name_expected;
-  auto context = env->context();
-  v8::TryCatch tc(env->isolate);
-  v8::Local<v8::Value> raw;
-  if (!target.As<v8::Object>()->GetOwnPropertyDescriptor(context, name.As<v8::Name>()).ToLocal(&raw))
-    return ReturnPendingIfCaught(env, tc, "Cannot get descriptor");
-  if (raw->IsUndefined()) return napi_ok;
-
-  // V8 supplies a complete descriptor. Check the kind before reading fields
-  // so an inherited getter on Object.prototype is never consulted.
-  auto desc = raw.As<v8::Object>();
-  auto* isolate = env->isolate;
-  auto get = [&]<size_t N>(const char (&field)[N], v8::Local<v8::Value>* value) {
-    return desc->Get(context, v8::String::NewFromUtf8Literal(isolate, field)).ToLocal(value);
-  };
-  auto failed = [&] { return ReturnPendingIfCaught(env, tc, "Cannot read descriptor"); };
-  v8::Local<v8::Value> configurable, enumerable;
-  if (!get("configurable", &configurable) || !get("enumerable", &enumerable)) return failed();
-  int bits = 0;
-  if (configurable->IsTrue()) bits |= napi_configurable;
-  if (enumerable->IsTrue()) bits |= napi_enumerable;
-  bool data;
-  if (!desc->HasOwnProperty(context, v8::String::NewFromUtf8Literal(isolate, "value")).To(&data))
-    return failed();
-  if (data) {
-    v8::Local<v8::Value> writable, value;
-    if (!get("writable", &writable) || !get("value", &value)) return failed();
-    if (writable->IsTrue()) bits |= napi_writable;
-    out->value = napi_v8_wrap_value(env, value);
-  } else {
-    v8::Local<v8::Value> getter, setter;
-    if (!get("get", &getter) || !get("set", &setter)) return failed();
-    out->getter = napi_v8_wrap_value(env, getter);
-    out->setter = napi_v8_wrap_value(env, setter);
-  }
-  out->attributes = static_cast<napi_property_attributes>(bits);
-  return out->value || (out->getter && out->setter) ? napi_ok : napi_generic_failure;
-}
-
-napi_status NAPI_CDECL unofficial_napi_define_accessor(
-    napi_env env, napi_value object, napi_value key, napi_value getter, napi_value setter,
-    napi_property_attributes attributes) {
-  NAPI_V8_RETURN_IF_TERMINATING(env);
-  if (!CheckValue(env, object) || !key || !getter || !setter ||
-      (attributes & ~(napi_configurable | napi_enumerable))) return napi_invalid_arg;
-  auto target = napi_v8_unwrap_value(object);
-  auto name = napi_v8_unwrap_value(key);
-  auto get = napi_v8_unwrap_value(getter);
-  auto set = napi_v8_unwrap_value(setter);
-  if (!target->IsObject()) return napi_object_expected;
-  if (!name->IsName()) return napi_name_expected;
-  if ((!get->IsUndefined() && !get->IsFunction()) ||
-      (!set->IsUndefined() && !set->IsFunction())) return napi_function_expected;
-  v8::TryCatch tc(env->isolate);
-  v8::PropertyDescriptor desc(get, set);
-  desc.set_enumerable((attributes & napi_enumerable) != 0);
-  desc.set_configurable((attributes & napi_configurable) != 0);
-  auto ok = target.As<v8::Object>()->DefineProperty(env->context(), name.As<v8::Name>(), desc);
-  if (ok.IsNothing()) return ReturnPendingIfCaught(env, tc, "Cannot define accessor");
-  return ok.FromJust() ? napi_ok : napi_generic_failure;
-}
-
-napi_status NAPI_CDECL unofficial_napi_get_realm_global(napi_env env, napi_value* result) {
-  return napi_get_global(env, result);
 }
 
 napi_status NAPI_CDECL napi_get_global(napi_env env, napi_value* result) {
@@ -2544,30 +2443,6 @@ static napi_status CreateCallbackFunction(napi_env env,
   *result = napi_v8_wrap_value(env, fn);
   if (*result == nullptr) return napi_generic_failure;
   return napi_v8_clear_last_error(env);
-}
-
-napi_status NAPI_CDECL unofficial_napi_create_function_with_capture(
-    napi_env env, const char* name, int arity, bool constructor,
-    napi_callback cb, void* data, napi_value capture, napi_value* result) {
-  NAPI_V8_RETURN_IF_TERMINATING(env);
-  if (!CheckValue(env, capture) || !name || !cb || !result || arity < 0 || arity > 255)
-    return napi_invalid_arg;
-  auto* isolate = env->isolate;
-  v8::Local<v8::String> key;
-  if (!v8::String::NewFromUtf8(isolate, name).ToLocal(&key)) return napi_generic_failure;
-  auto* payload = env->allocate<napi_callback_payload__>(env, cb, data, env->current_realm());
-  if (!payload) return napi_generic_failure;
-  auto external = v8::External::New(isolate, payload, v8::kExternalPointerTypeTagDefault);
-  TrackCallbackPayload(env, payload, external);
-  v8::Local<v8::Value> values[] = {external, napi_v8_unwrap_value(capture)};
-  auto pair = v8::Array::New(isolate, values, 2);
-  auto behavior = constructor ? v8::ConstructorBehavior::kAllow : v8::ConstructorBehavior::kThrow;
-  v8::Local<v8::Function> fn;
-  if (!v8::Function::New(env->context(), CapturedFunctionTrampoline, pair, arity, behavior)
-           .ToLocal(&fn)) return napi_generic_failure;
-  fn->SetName(key);
-  *result = napi_v8_wrap_value(env, fn);
-  return *result ? napi_ok : napi_generic_failure;
 }
 
 napi_status NAPI_CDECL napi_create_function(napi_env env,
@@ -4191,8 +4066,130 @@ bool napi_engine_buffer_write(napi_env, napi_value, size_t, const void *,
   return false;
 }
 
-// V8 currently declines optional provider extensions.
 namespace napi_extension {
+napi_status get_intrinsic(
+    napi_env env, intrinsic which, napi_value* result) {
+  if (!CheckEnv(env) || !result) return napi_invalid_arg;
+  v8::Local<v8::Symbol> value;
+  switch (which) {
+    case intrinsic::global: return napi_get_global(env, result);
+    case intrinsic::to_primitive: value = v8::Symbol::GetToPrimitive(env->isolate); break;
+    case intrinsic::to_string_tag: value = v8::Symbol::GetToStringTag(env->isolate); break;
+    default: return napi_invalid_arg;
+  }
+  *result = napi_v8_wrap_value(env, value);
+  return *result ? napi_ok : napi_generic_failure;
+}
+
+napi_status primitive_to_bigint(
+    napi_env env, napi_value primitive, napi_value* result) {
+  NAPI_V8_RETURN_IF_TERMINATING(env);
+  if (!CheckValue(env, primitive) || !result) return napi_invalid_arg;
+  auto input = napi_v8_unwrap_value(primitive);
+  if (input->IsObject() || input->IsExternal()) return napi_invalid_arg;
+  v8::TryCatch tc(env->isolate);
+  v8::Local<v8::BigInt> out;
+  if (!input->ToBigInt(env->context()).ToLocal(&out))
+    return ReturnPendingIfCaught(env, tc, "BigInt conversion failed");
+  *result = napi_v8_wrap_value(env, out);
+  return *result ? napi_ok : napi_generic_failure;
+}
+
+napi_status get_own_descriptor(
+    napi_env env, napi_value object, napi_value key, own_descriptor* out) {
+  NAPI_V8_RETURN_IF_TERMINATING(env);
+  if (!CheckValue(env, object) || !key || !out) return napi_invalid_arg;
+  *out = {};
+  auto target = napi_v8_unwrap_value(object);
+  auto name = napi_v8_unwrap_value(key);
+  if (!target->IsObject()) return napi_object_expected;
+  if (!name->IsName()) return napi_name_expected;
+  auto context = env->context();
+  v8::TryCatch tc(env->isolate);
+  v8::Local<v8::Value> raw;
+  if (!target.As<v8::Object>()->GetOwnPropertyDescriptor(context, name.As<v8::Name>()).ToLocal(&raw))
+    return ReturnPendingIfCaught(env, tc, "Cannot get descriptor");
+  if (raw->IsUndefined()) return napi_ok;
+
+  // V8 supplies a complete descriptor. Check the kind before reading fields
+  // so an inherited getter on Object.prototype is never consulted.
+  auto desc = raw.As<v8::Object>();
+  auto* isolate = env->isolate;
+  auto get = [&]<size_t N>(const char (&field)[N], v8::Local<v8::Value>* value) {
+    return desc->Get(context, v8::String::NewFromUtf8Literal(isolate, field)).ToLocal(value);
+  };
+  auto failed = [&] { return ReturnPendingIfCaught(env, tc, "Cannot read descriptor"); };
+  v8::Local<v8::Value> configurable, enumerable;
+  if (!get("configurable", &configurable) || !get("enumerable", &enumerable)) return failed();
+  int bits = 0;
+  if (configurable->IsTrue()) bits |= napi_configurable;
+  if (enumerable->IsTrue()) bits |= napi_enumerable;
+  bool data;
+  if (!desc->HasOwnProperty(context, v8::String::NewFromUtf8Literal(isolate, "value")).To(&data))
+    return failed();
+  if (data) {
+    v8::Local<v8::Value> writable, value;
+    if (!get("writable", &writable) || !get("value", &value)) return failed();
+    if (writable->IsTrue()) bits |= napi_writable;
+    out->value = napi_v8_wrap_value(env, value);
+  } else {
+    v8::Local<v8::Value> getter, setter;
+    if (!get("get", &getter) || !get("set", &setter)) return failed();
+    out->getter = napi_v8_wrap_value(env, getter);
+    out->setter = napi_v8_wrap_value(env, setter);
+  }
+  out->attributes = static_cast<napi_property_attributes>(bits);
+  return out->value || (out->getter && out->setter) ? napi_ok : napi_generic_failure;
+}
+
+napi_status define_accessor(
+    napi_env env, napi_value object, napi_value key, napi_value getter, napi_value setter,
+    napi_property_attributes attributes) {
+  NAPI_V8_RETURN_IF_TERMINATING(env);
+  if (!CheckValue(env, object) || !key || !getter || !setter ||
+      (attributes & ~(napi_configurable | napi_enumerable))) return napi_invalid_arg;
+  auto target = napi_v8_unwrap_value(object);
+  auto name = napi_v8_unwrap_value(key);
+  auto get = napi_v8_unwrap_value(getter);
+  auto set = napi_v8_unwrap_value(setter);
+  if (!target->IsObject()) return napi_object_expected;
+  if (!name->IsName()) return napi_name_expected;
+  if ((!get->IsUndefined() && !get->IsFunction()) ||
+      (!set->IsUndefined() && !set->IsFunction())) return napi_function_expected;
+  v8::TryCatch tc(env->isolate);
+  v8::PropertyDescriptor desc(get, set);
+  desc.set_enumerable((attributes & napi_enumerable) != 0);
+  desc.set_configurable((attributes & napi_configurable) != 0);
+  auto ok = target.As<v8::Object>()->DefineProperty(env->context(), name.As<v8::Name>(), desc);
+  if (ok.IsNothing()) return ReturnPendingIfCaught(env, tc, "Cannot define accessor");
+  return ok.FromJust() ? napi_ok : napi_generic_failure;
+}
+
+napi_status create_function(
+    napi_env env, const char* name, int arity, bool constructor,
+    napi_callback cb, void* data, napi_value capture, napi_value* result) {
+  NAPI_V8_RETURN_IF_TERMINATING(env);
+  if (!CheckValue(env, capture) || !name || !cb || !result || arity < 0 || arity > 255)
+    return napi_invalid_arg;
+  auto* isolate = env->isolate;
+  v8::Local<v8::String> key;
+  if (!v8::String::NewFromUtf8(isolate, name).ToLocal(&key)) return napi_generic_failure;
+  auto* payload = env->allocate<napi_callback_payload__>(env, cb, data, env->current_realm());
+  if (!payload) return napi_generic_failure;
+  auto external = v8::External::New(isolate, payload, v8::kExternalPointerTypeTagDefault);
+  TrackCallbackPayload(env, payload, external);
+  v8::Local<v8::Value> values[] = {external, napi_v8_unwrap_value(capture)};
+  auto pair = v8::Array::New(isolate, values, 2);
+  auto behavior = constructor ? v8::ConstructorBehavior::kAllow : v8::ConstructorBehavior::kThrow;
+  v8::Local<v8::Function> fn;
+  if (!v8::Function::New(env->context(), CapturedFunctionTrampoline, pair, arity, behavior)
+           .ToLocal(&fn)) return napi_generic_failure;
+  fn->SetName(key);
+  *result = napi_v8_wrap_value(env, fn);
+  return *result ? napi_ok : napi_generic_failure;
+}
+
+// V8 declines optional shared memory and message hooks.
 napi_status create_shared_buffer(napi_env env, void *data, size_t,
                                  napi_finalize finalize_cb, void *hint,
                                  napi_value *) {

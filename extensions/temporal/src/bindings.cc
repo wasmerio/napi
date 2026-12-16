@@ -191,8 +191,8 @@ void bind_type(Api api, JS ns, JS state,
     auto name = api.js(e.name);
     auto fn = function(api, state, e);
     if (e.role == Getter)
-      check(unofficial_napi_define_accessor(api.env, proto, name, fn, api.undefined(),
-                                            napi_configurable));
+      check(napi_extension::define_accessor(api.env, proto, name, fn, api.undefined(),
+                                           napi_configurable));
     else
       api.define(e.role == Static ? ctor : proto, name, fn);
   };
@@ -331,7 +331,7 @@ bool missing(Api api, JS target, JS key) {
 }
 
 void install(Api api) {
-  auto global = api.out(unofficial_napi_get_realm_global);
+  auto global = api.out(napi_extension::get_intrinsic, intrinsic::global);
   auto key = api.js("Temporal");
   if (!missing(api, global, key)) return;
   auto date = api.out(napi_get_prototype, api.out(napi_create_date, 0.));
@@ -346,8 +346,8 @@ void install(Api api) {
     if (status == napi_generic_failure) type_error();
     check(status);
   };
-  unofficial_napi_own_descriptor original{};
-  if (add_date) check(unofficial_napi_get_own_descriptor(api.env, global, key, &original));
+  napi_extension::own_descriptor original{};
+  if (add_date) check(napi_extension::get_own_descriptor(api.env, global, key, &original));
   lazy(global, key);
   if (!add_date) return;
   try {
@@ -357,8 +357,8 @@ void install(Api api) {
     if (original.value)
       api.define(global, key, original.value, original.attributes);
     else if (original.getter)
-      check(unofficial_napi_define_accessor(api.env, global, key, original.getter, original.setter,
-                                            original.attributes));
+      check(napi_extension::define_accessor(api.env, global, key, original.getter, original.setter,
+                                           original.attributes));
     else
       check(napi_delete_property(api.env, global, key, nullptr));
     throw;
