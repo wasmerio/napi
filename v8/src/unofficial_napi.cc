@@ -2549,11 +2549,6 @@ napi_status NAPI_CDECL unofficial_napi_create_env_from_context(
   if (result == nullptr || context.IsEmpty()) return napi_invalid_arg;
   auto* env = new (std::nothrow) napi_env__(context, module_api_version);
   if (env == nullptr) return napi_generic_failure;
-  napi_status status = env->InstallRealmExtensions(nullptr);
-  if (status != napi_ok) {
-    delete env;
-    return status;
-  }
   *result = env;
   return napi_ok;
 }

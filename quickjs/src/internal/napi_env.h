@@ -84,7 +84,6 @@ struct napi_env__
   JSContext *context() const;
   // The env's own realm.
   JSContext *main_context() const;
-  napi_status install_realm_extensions(JSContext *ctx, JSValueConst anchor);
   // The env realm's DataView constructor, read when the env was made, before
   // any script could replace it; undefined if there was none.
   JSValueConst data_view_constructor() const;

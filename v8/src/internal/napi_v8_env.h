@@ -127,9 +127,6 @@ struct napi_env__ {
   explicit napi_env__(v8::Local<v8::Context> context, int32_t module_api_version);
   ~napi_env__();
 
-  // Called once before publishing a new realm (null for the principal realm).
-  napi_status InstallRealmExtensions(unofficial_napi_realm__* realm);
-
   // The current realm's context: the innermost realm frame's, else the env's
   // own. N-API calls create what they make there.
   v8::Local<v8::Context> context() const;

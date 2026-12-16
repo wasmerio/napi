@@ -38,9 +38,7 @@ class WebAssemblyTest : public FixtureTestBase {
   napi_env env = scope.env;
 
   void SetUp() override {
-#ifndef NAPI_INSTALL_WEBASSEMBLY
     ASSERT_EQ(napi_webassembly_install(env), napi_ok);
-#endif
     napi_value clone = nullptr, global = nullptr;
     ASSERT_EQ(napi_get_global(env, &global), napi_ok);
     ASSERT_EQ(napi_create_function(env, "clone", NAPI_AUTO_LENGTH, Clone,
@@ -69,9 +67,8 @@ TEST_F(WebAssemblyTest, NamespaceAndConstructorsBelongToTheRealm) {
   ASSERT_EQ(napi_set_named_property(env, global, "child", child), napi_ok);
   unofficial_napi_realm_scope entered = 0;
   ASSERT_EQ(unofficial_napi_enter_realm(env, realm, &entered), napi_ok);
-#ifndef NAPI_INSTALL_WEBASSEMBLY
+  Eval(env, "if ('WebAssembly' in globalThis) throw Error('unexpected installation')");
   ASSERT_EQ(napi_webassembly_install(env), napi_ok);
-#endif
   Eval(env, "if (typeof WebAssembly !== 'object') throw Error('missing WebAssembly')");
   napi_value ns = nullptr;
   ASSERT_EQ(napi_webassembly_create(env, &ns), napi_ok);
@@ -263,14 +260,10 @@ TEST_F(WebAssemblyTest, OnlyCarriersRequireTheExtensionAtTheReceiver) {
   ASSERT_EQ(napi_get_array_length(receiver.env, out, &length), napi_ok);
   EXPECT_EQ(length, 3u);
   ASSERT_EQ(unofficial_napi_message_create(env, module, &message), napi_ok);
-#ifdef NAPI_INSTALL_WEBASSEMBLY
-  EXPECT_EQ(unofficial_napi_message_take(receiver.env, message, &out), napi_ok);
-#else
   EXPECT_EQ(unofficial_napi_message_take(receiver.env, message, &out),
             napi_pending_exception);
   napi_value error = nullptr;
   EXPECT_EQ(napi_get_and_clear_last_exception(receiver.env, &error), napi_ok);
-#endif
   ASSERT_EQ(unofficial_napi_message_create(env, module, &message), napi_ok);
   unofficial_napi_message_drop(message);
 }

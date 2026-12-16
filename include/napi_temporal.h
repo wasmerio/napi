@@ -11,7 +11,7 @@ NAPI_EXTERN napi_status NAPI_CDECL napi_temporal_create(napi_env env, napi_value
 
 // Install Temporal and Date.prototype.toTemporalInstant in the current realm.
 // A realm with an existing, defined Temporal is left untouched.
-NAPI_EXTERN napi_status NAPI_CDECL napi_temporal_install(napi_env env);
+NAPI_EXTENSION_WASMER_EXTERN napi_status NAPI_CDECL napi_temporal_install(napi_env env);
 
 EXTERN_C_END
 

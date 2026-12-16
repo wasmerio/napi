@@ -196,11 +196,11 @@ fn main() {
         )
         .file(napi_v8_src.join("edge_v8_platform.cc").to_str().unwrap());
 
-    // Native hosts opt in with a directory containing the two CMake archives.
+    // Link the optional installer for Wasm guests that call it explicitly.
     println!("cargo:rerun-if-env-changed=NAPI_TEMPORAL_DIR");
     let temporal = read_env_value("NAPI_TEMPORAL_DIR", &[]);
     if temporal.is_some() {
-        build.define("NAPI_INSTALL_TEMPORAL", "1");
+        build.define("NAPI_HAS_TEMPORAL", "1");
     }
 
     for raw in v8_defines.split(&[';', ',', ' '][..]) {

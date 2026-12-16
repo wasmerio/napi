@@ -22,6 +22,7 @@ macro_rules! extension_imports {
 
 extension_imports! {
         "unofficial_napi_configure_runtime"
+            | "napi_temporal_install"
             | "unofficial_napi_create_env"
             | "unofficial_napi_attach_env"
             | "unofficial_napi_set_env_cleanup_callback"

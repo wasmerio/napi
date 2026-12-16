@@ -37,6 +37,9 @@
 #endif
 
 #include "node_api.h"
+#ifdef NAPI_HAS_TEMPORAL
+#include "napi_temporal.h"
+#endif
 #include "unofficial_napi.h"
 #include "edge_v8_platform.h"
 #include "internal/napi_v8_env.h"
@@ -4121,6 +4124,17 @@ extern "C" int snapi_bridge_unofficial_release_env_with_loop(SnapiEnvState* env_
                                                              uint32_t loop_id) {
   (void)loop_id;
   return DisposeBridgeState(env_state);
+}
+
+extern "C" int snapi_bridge_temporal_install(SnapiEnvState* env_state) {
+  BridgeEnvScope scope(env_state);
+  auto* state = scope.get();
+  if (state == nullptr) return napi_invalid_arg;
+#ifdef NAPI_HAS_TEMPORAL
+  return napi_temporal_install(state->env);
+#else
+  return napi_generic_failure;
+#endif
 }
 
 extern "C" int snapi_bridge_unofficial_collect_garbage(

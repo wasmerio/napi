@@ -2,12 +2,6 @@
 
 #include "internal/napi_external.h"
 #include "internal/napi_lifetime_macros.h"
-#ifdef NAPI_INSTALL_TEMPORAL
-#include "napi_temporal.h"
-#endif
-#ifdef NAPI_INSTALL_WEBASSEMBLY
-#include "napi_webassembly.h"
-#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -490,30 +484,6 @@ void napi_env__::adopt_agent(std::unique_ptr<napi_agent__> agent)
 bool napi_env__::is_principal() const
 {
   return agent_->principal_env() == this;
-}
-
-napi_status napi_env__::install_realm_extensions(JSContext *ctx, JSValueConst anchor)
-{
-#if defined(NAPI_INSTALL_TEMPORAL) || defined(NAPI_INSTALL_WEBASSEMBLY)
-  napi_realm_frame_scope__ frame{this, ctx, anchor};
-  napi_handle_scope handles = nullptr;
-  napi_status status = napi_open_handle_scope(this, &handles);
-  if (status != napi_ok)
-    return status;
-#ifdef NAPI_INSTALL_TEMPORAL
-  status = napi_temporal_install(this);
-#endif
-#ifdef NAPI_INSTALL_WEBASSEMBLY
-  if (status == napi_ok)
-    status = napi_webassembly_install(this);
-#endif
-  napi_status closed = napi_close_handle_scope(this, handles);
-  return status == napi_ok ? closed : status;
-#else
-  (void)ctx;
-  (void)anchor;
-  return napi_ok;
-#endif
 }
 
 JSContext *napi_env__::context() const
