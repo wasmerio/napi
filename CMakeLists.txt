@@ -18,6 +18,7 @@ endif()
 set(NAPI_PROJECT_ROOT "${_napi_project_root_default}" CACHE PATH
   "Project root for standalone or embedded NAPI builds")
 
+add_subdirectory(extensions)
 
 if(NAPI_BUILD_QUICKJS)
   if(NAPI_BUILD_BUNDLED_QUICKJS AND NOT TARGET qjs)
