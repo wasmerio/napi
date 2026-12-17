@@ -61,6 +61,27 @@ class TemporalTest : public FixtureTestBase {
   napi_env env = scope.env;
 };
 
+TEST_F(TemporalTest, InstallationTargetsOnlyTheEnteredRealm) {
+  RunJS(env, "delete globalThis.Temporal; delete Date.prototype.toTemporalInstant;");
+  unofficial_napi_realm realm = nullptr;
+  napi_value child = nullptr, global = nullptr;
+  ASSERT_EQ(unofficial_napi_create_realm(env, nullptr, &realm, &child), napi_ok);
+  ASSERT_EQ(napi_get_global(env, &global), napi_ok);
+  ASSERT_EQ(napi_set_named_property(env, global, "child", child), napi_ok);
+  unofficial_napi_realm_scope entered = 0;
+  ASSERT_EQ(unofficial_napi_enter_realm(env, realm, &entered), napi_ok);
+  RunJS(env, "delete globalThis.Temporal; delete Date.prototype.toTemporalInstant;");
+  EXPECT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  ASSERT_EQ(unofficial_napi_leave_realm(env, entered), napi_ok);
+  RunJS(env, R"JS(
+    eq("Temporal" in globalThis, false);
+    eq("toTemporalInstant" in Date.prototype, false);
+    eq(new child.Date(123).toTemporalInstant() instanceof child.Temporal.Instant, true);
+  )JS");
+  ASSERT_EQ(napi_temporal_install(env), napi_ok);
+  RunJS(env, "eq(child.Temporal.Instant === Temporal.Instant, false);");
+}
+
 TEST_F(TemporalTest, InstallationIsExplicitAndIdempotent) {
   EXPECT_EQ(napi_temporal_create(env, nullptr), napi_invalid_arg);
   EXPECT_EQ(napi_temporal_install(nullptr), napi_invalid_arg);

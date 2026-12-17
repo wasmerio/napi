@@ -114,6 +114,8 @@ unsafe extern "C" {
     /// Nonzero if releasing `env` from this thread now would be refused (see
     /// `RELEASE_REFUSED`).
     pub fn snapi_bridge_unofficial_env_release_refused(env: SnapiEnv) -> i32;
+    #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+    pub fn snapi_bridge_temporal_install(env: SnapiEnv) -> i32;
     pub fn snapi_bridge_unofficial_collect_garbage(env: SnapiEnv) -> i32;
     pub fn snapi_bridge_unofficial_memory_pressure(env: SnapiEnv, level: i32) -> i32;
     pub fn snapi_bridge_unofficial_event_loop_checkpoint(

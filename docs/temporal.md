@@ -40,6 +40,12 @@ path skips the download and Cargo entirely. For offline source builds,
 set `FETCHCONTENT_SOURCE_DIR_TEMPORAL_CAPI` to the unpacked crate and
 `CARGO_NET_OFFLINE=true` with the locked dependencies cached.
 
+Native Wasmer hosts can set `NAPI_TEMPORAL_DIR` to the directory containing
+the `napi_temporal` and `temporal_capi` archives. This links the installer.
+A Wasm guest calls `napi_temporal_install` through `napi_extension_wasmer_v0`
+in each realm it chooses. Browser hosts and builds without the archives
+return `napi_generic_failure` for that import.
+
 Once the host has created the environment, call the installer on the owner
 thread in an active handle scope. For a second [realm](realms.md), enter
 that realm and repeat the call. Installation only uses the global object

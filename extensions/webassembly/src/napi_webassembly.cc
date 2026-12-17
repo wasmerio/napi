@@ -17,6 +17,7 @@
 #include <new>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // A WASIX guest imports the C API from its host, as napi's runner serves it.
@@ -171,13 +172,7 @@ struct WasmState {
     live_memories.clear();
     DeleteRefIfPresent(env, &externref_values_ref);
     DeleteRefIfPresent(env, &pending_import_exception_ref);
-    DeleteRefIfPresent(env, &dom_exception_ref);
-    DeleteRefIfPresent(env, &webassembly_ref);
-    DeleteRefIfPresent(env, &module_ctor_ref);
-    DeleteRefIfPresent(env, &instance_ctor_ref);
-    DeleteRefIfPresent(env, &memory_ctor_ref);
-    DeleteRefIfPresent(env, &table_ctor_ref);
-    DeleteRefIfPresent(env, &global_ctor_ref);
+    DeleteRefIfPresent(env, &realm_key);
     if (store != nullptr)
       wasm_store_delete(store);
     if (engine != nullptr)
@@ -199,19 +194,16 @@ struct WasmState {
         *error_out = "wasm_store_new failed";
       return false;
     }
-    return true;
+    napi_value key = nullptr;
+    return unofficial_napi_create_private_symbol(env, "WebAssembly", NAPI_AUTO_LENGTH,
+                                                  &key) == napi_ok &&
+           napi_create_reference(env, key, 1, &realm_key) == napi_ok;
   }
 
   napi_env env = nullptr;
   wasm_engine_t *engine = nullptr;
   wasm_store_t *store = nullptr;
-  napi_ref webassembly_ref = nullptr;
-  napi_ref dom_exception_ref = nullptr;
-  napi_ref module_ctor_ref = nullptr;
-  napi_ref instance_ctor_ref = nullptr;
-  napi_ref memory_ctor_ref = nullptr;
-  napi_ref table_ctor_ref = nullptr;
-  napi_ref global_ctor_ref = nullptr;
+  napi_ref realm_key = nullptr;
   napi_ref pending_import_exception_ref = nullptr;
   // Externref registry: JS values passed into wasm as externrefs are rooted
   // in a JS array; the array index rides inside the wasm-side foreign object
@@ -371,18 +363,31 @@ bool GetOptionalBool(napi_env env, napi_value object, const char *name,
 
 WasmState *GetState(napi_env env);
 
+// The store is shared, but constructors belong to their creation realm.
+// A private edge from the real global lets the collector reclaim the whole
+// realm, even when its constructors reference each other.
+napi_value RealmBinding(WasmState *state, const char *name) {
+  if (!state) return nullptr;
+  napi_env env = state->env;
+  napi_value global = nullptr, key = nullptr, bindings = nullptr, value = nullptr;
+  if (napi_extension::get_intrinsic(env, napi_extension::intrinsic::global,
+                                    &global) != napi_ok ||
+      napi_get_reference_value(env, state->realm_key, &key) != napi_ok ||
+      napi_get_property(env, global, key, &bindings) != napi_ok ||
+      IsUndefined(env, bindings) ||
+      napi_get_named_property(env, bindings, name, &value) != napi_ok)
+    return nullptr;
+  return value;
+}
+
 napi_value CreateErrorObject(napi_env env, const char *name,
                              const std::string &message) {
   napi_value message_value = MakeString(env, message);
   napi_value error = nullptr;
-  napi_value webassembly = nullptr;
+  napi_value webassembly = RealmBinding(GetState(env), "namespace");
   napi_value ctor = nullptr;
   bool used_wasm_ctor = false;
-  WasmState *state = GetState(env);
-  if (state != nullptr && state->webassembly_ref != nullptr &&
-      napi_get_reference_value(env, state->webassembly_ref, &webassembly) ==
-          napi_ok &&
-      webassembly != nullptr &&
+  if (webassembly != nullptr &&
       GetNamed(env, webassembly, name, &ctor) && !IsUndefined(env, ctor)) {
     napi_valuetype ctor_type = napi_undefined;
     if (napi_typeof(env, ctor, &ctor_type) == napi_ok &&
@@ -650,30 +655,15 @@ bool TryConsumeInternalCreate(napi_env env, napi_value value,
 }
 
 napi_value GetConstructor(WasmState *state, WasmObjectKind kind) {
-  napi_ref ref = nullptr;
   switch (kind) {
-  case WasmObjectKind::kModule:
-    ref = state->module_ctor_ref;
-    break;
-  case WasmObjectKind::kInstance:
-    ref = state->instance_ctor_ref;
-    break;
-  case WasmObjectKind::kMemory:
-    ref = state->memory_ctor_ref;
-    break;
-  case WasmObjectKind::kTable:
-    ref = state->table_ctor_ref;
-    break;
-  case WasmObjectKind::kGlobal:
-    ref = state->global_ctor_ref;
-    break;
-  case WasmObjectKind::kFunction:
-    break;
+  case WasmObjectKind::kModule: return RealmBinding(state, "Module");
+  case WasmObjectKind::kInstance: return RealmBinding(state, "Instance");
+  case WasmObjectKind::kMemory: return RealmBinding(state, "Memory");
+  case WasmObjectKind::kTable: return RealmBinding(state, "Table");
+  case WasmObjectKind::kGlobal: return RealmBinding(state, "Global");
+  case WasmObjectKind::kFunction: return nullptr;
   }
-  napi_value ctor = nullptr;
-  if (ref != nullptr)
-    napi_get_reference_value(state->env, ref, &ctor);
-  return ctor;
+  return nullptr;
 }
 
 void DeleteOwnedByKind(WasmObjectKind kind, void *ptr) {
@@ -707,8 +697,10 @@ napi_value CreateObjectFromOwned(WasmState *state, WasmObjectKind kind,
     return nullptr;
   napi_env env = state->env;
   napi_value ctor = GetConstructor(state, kind);
-  if (ctor == nullptr)
+  if (ctor == nullptr) {
+    DeleteOwnedByKind(kind, ptr);
     return nullptr;
+  }
 
   InternalCreate init;
   init.kind = kind;
@@ -718,6 +710,7 @@ napi_value CreateObjectFromOwned(WasmState *state, WasmObjectKind kind,
   if (napi_create_external(env, &init, nullptr, nullptr, &external) !=
           napi_ok ||
       external == nullptr) {
+    DeleteOwnedByKind(kind, ptr);
     return nullptr;
   }
   napi_value argv[1] = {external};
@@ -2672,23 +2665,14 @@ bool InstallJsWrappers(napi_env env, napi_value webassembly,
   return false;
 }
 
-bool StoreConstructorRef(napi_env env, napi_value ctor, napi_ref *ref) {
-  DeleteRefIfPresent(env, ref);
-  return napi_create_reference(env, ctor, 1, ref) == napi_ok;
-}
-
-// The env's WebAssembly namespace, made on first use. One per env: the
-// objects the extension makes itself (a message's Module, an instance's
-// exported Memory) take their constructors from it.
+// Keep the original constructors even if script replaces the public ones.
 bool CreateNamespace(napi_env env, napi_value *result, std::string *error_out,
                      bool *refused) {
   WasmState *state = EnsureState(env, error_out, refused);
   if (state == nullptr)
     return false;
-  if (state->webassembly_ref != nullptr &&
-      napi_get_reference_value(env, state->webassembly_ref, result) ==
-          napi_ok &&
-      *result != nullptr)
+  *result = RealmBinding(state, "namespace");
+  if (*result != nullptr)
     return true;
 
   napi_value webassembly = nullptr;
@@ -2751,16 +2735,6 @@ bool CreateNamespace(napi_env env, napi_value *result, std::string *error_out,
     return false;
   }
 
-  if (!StoreConstructorRef(env, module_ctor, &state->module_ctor_ref) ||
-      !StoreConstructorRef(env, instance_ctor, &state->instance_ctor_ref) ||
-      !StoreConstructorRef(env, memory_ctor, &state->memory_ctor_ref) ||
-      !StoreConstructorRef(env, table_ctor, &state->table_ctor_ref) ||
-      !StoreConstructorRef(env, global_ctor, &state->global_ctor_ref)) {
-    if (error_out != nullptr)
-      *error_out = "Failed to retain WebAssembly constructors";
-    return false;
-  }
-
   napi_value validate = nullptr;
   napi_value imports = nullptr;
   napi_value exports = nullptr;
@@ -2779,34 +2753,34 @@ bool CreateNamespace(napi_env env, napi_value *result, std::string *error_out,
     return false;
   }
 
-  DefineValue(env, webassembly, "Module", module_ctor);
-  DefineValue(env, webassembly, "Instance", instance_ctor);
-  DefineValue(env, webassembly, "Memory", memory_ctor);
-  DefineValue(env, webassembly, "Table", table_ctor);
-  DefineValue(env, webassembly, "Global", global_ctor);
-  DefineValue(env, webassembly, "__napiValidate", validate);
-  DefineValue(env, webassembly, "__napiModuleImports", imports);
-  DefineValue(env, webassembly, "__napiModuleExports", exports);
-  DefineValue(env, webassembly, "__napiModuleCustomSections", custom_sections);
-
-  napi_value global = nullptr, dom_exception = nullptr;
-  napi_valuetype type;
-  if (napi_get_global(env, &global) != napi_ok ||
+  napi_value global = nullptr, dom_exception = nullptr, bindings = nullptr;
+  if (napi_extension::get_intrinsic(env, napi_extension::intrinsic::global,
+                                    &global) != napi_ok ||
       !GetNamed(env, global, "DOMException", &dom_exception) ||
-      napi_typeof(env, dom_exception, &type) != napi_ok ||
-      (type == napi_function &&
-       !StoreConstructorRef(env, dom_exception, &state->dom_exception_ref)))
+      napi_create_object(env, &bindings) != napi_ok)
     return false;
 
-  if (!InstallJsWrappers(env, webassembly, error_out))
-    return false;
-  DeleteRefIfPresent(env, &state->webassembly_ref);
-  if (napi_create_reference(env, webassembly, 1, &state->webassembly_ref) !=
-      napi_ok) {
-    if (error_out != nullptr)
-      *error_out = "Failed to retain the WebAssembly namespace";
-    return false;
+  for (auto [name, ctor] : {std::pair{"Module", module_ctor},
+                            {"Instance", instance_ctor}, {"Memory", memory_ctor},
+                            {"Table", table_ctor}, {"Global", global_ctor}}) {
+    if (DefineValue(env, webassembly, name, ctor) != napi_ok ||
+        DefineValue(env, bindings, name, ctor) != napi_ok)
+      return false;
   }
+  if (DefineValue(env, webassembly, "__napiValidate", validate) != napi_ok ||
+      DefineValue(env, webassembly, "__napiModuleImports", imports) != napi_ok ||
+      DefineValue(env, webassembly, "__napiModuleExports", exports) != napi_ok ||
+      DefineValue(env, webassembly, "__napiModuleCustomSections", custom_sections) != napi_ok ||
+      DefineValue(env, bindings, "namespace", webassembly) != napi_ok ||
+      DefineValue(env, bindings, "DOMException", dom_exception) != napi_ok ||
+      !InstallJsWrappers(env, webassembly, error_out))
+    return false;
+
+  napi_property_descriptor slot{};
+  slot.value = bindings;
+  if (napi_get_reference_value(env, state->realm_key, &slot.name) != napi_ok ||
+      napi_define_properties(env, global, 1, &slot) != napi_ok)
+    return false;
   *result = webassembly;
   return true;
 }
@@ -2832,11 +2806,10 @@ napi_status ThrowCloneError(napi_env env, WasmState *state) {
       MakeString(env, "DataCloneError")};
   napi_value error = nullptr;
   napi_status status;
-  if (state->dom_exception_ref) {
-    napi_value ctor = nullptr;
-    status = napi_get_reference_value(env, state->dom_exception_ref, &ctor);
-    if (status == napi_ok)
-      status = napi_new_instance(env, ctor, 2, args, &error);
+  napi_value ctor = RealmBinding(state, "DOMException");
+  napi_valuetype type;
+  if (ctor && napi_typeof(env, ctor, &type) == napi_ok && type == napi_function) {
+    status = napi_new_instance(env, ctor, 2, args, &error);
   } else {
     status = napi_create_error(env, nullptr, args[0], &error);
     if (status == napi_ok)
@@ -2936,7 +2909,8 @@ extern "C" napi_status NAPI_CDECL napi_webassembly_install(napi_env env) {
   if (env == nullptr)
     return napi_invalid_arg;
   napi_value global = nullptr;
-  if (napi_get_global(env, &global) != napi_ok || global == nullptr)
+  if (napi_extension::get_intrinsic(env, napi_extension::intrinsic::global,
+                                    &global) != napi_ok || global == nullptr)
     return napi_generic_failure;
   napi_value existing = nullptr;
   if (GetNamed(env, global, "WebAssembly", &existing) &&

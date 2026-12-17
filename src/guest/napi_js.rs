@@ -657,6 +657,10 @@ fn guest_unofficial_napi_set_env_cleanup_callback(
     9
 }
 
+fn guest_napi_temporal_install(_env: FunctionEnvMut<NapiEnv>, _napi_env: u32) -> i32 {
+    9 // napi_generic_failure: browser hosts use their own built-ins.
+}
+
 fn guest_unofficial_napi_collect_garbage(env: FunctionEnvMut<NapiEnv>, napi_env: u32) -> i32 {
     let env_handle = snapi_env(&env, napi_env);
     unsafe { snapi_bridge_unofficial_collect_garbage(env_handle) }
@@ -6055,6 +6059,7 @@ pub fn register_napi_imports(
     };
 
     let napi_extension_wasmer_namespace = namespace! {
+        "napi_temporal_install" => Function::new_typed_with_env(store, fe, guest_napi_temporal_install),
         "unofficial_napi_configure_runtime" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_configure_runtime),
         "unofficial_napi_create_env" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_create_env),
         "unofficial_napi_attach_env" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_attach_env),
