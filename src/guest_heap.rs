@@ -64,7 +64,7 @@
 
 use std::collections::HashMap;
 use std::sync::{
-    Arc, Mutex, OnceLock, Weak,
+    Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak,
     atomic::{AtomicU64, Ordering},
 };
 
@@ -204,6 +204,14 @@ fn integrity_warn(what: &str) {
 /// serialization between them. Sharing one heap per memory means a single
 /// allocator, live table, and mutex serialize all threads with unambiguous
 /// ownership. Weak refs let a heap drop once its last env releases it.
+/// Locks `mutex`, poisoned or not. The heap's state stays consistent across
+/// a panic in what it calls with the lock held (growing the memory, charging
+/// the budget): at worst it loses track of free space. Its allocations are
+/// freed from V8's backing-store deleters, which must not panic.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn shared_registry() -> &'static Mutex<HashMap<usize, Weak<GuestHeap>>> {
     static REG: OnceLock<Mutex<HashMap<usize, Weak<GuestHeap>>>> = OnceLock::new();
     REG.get_or_init(|| Mutex::new(HashMap::new()))
@@ -234,9 +242,7 @@ impl GuestHeap {
         if !memory.ty(store).is_shared() {
             return Self::new(store, memory, budget, limit);
         }
-        let mut reg = shared_registry()
-            .lock()
-            .expect("guest-heap registry poisoned");
+        let mut reg = lock(shared_registry());
         if let Some(existing) = reg.get(&base).and_then(Weak::upgrade) {
             // This store reaches the heap for the first time; its handle is
             // the only one that can grow the memory when this store is the
@@ -256,7 +262,7 @@ impl GuestHeap {
     /// not already. Only the handle belonging to the store that asks can grow
     /// the memory, so every store that reaches a shared heap contributes one.
     fn register_memory(&self, store: &impl AsStoreRef, memory: &Memory) {
-        let mut inner = self.inner.lock().expect("guest-heap mutex poisoned");
+        let mut inner = lock(&self.inner);
         if inner
             .memories
             .iter()
@@ -320,7 +326,7 @@ impl GuestHeap {
             // Best effort: an allocation that arrives with a store can
             // still claim for itself, so an unfunded heap is slower, not
             // broken. One that arrives without one has only this to draw on.
-            let mut inner = heap.inner.lock().expect("guest-heap mutex poisoned");
+            let mut inner = lock(&heap.inner);
             if !heap.refill_with_store_locked(&mut inner, store, PREFUND_BYTES) {
                 integrity_warn("could not pre-claim the guest heap arena");
             }
@@ -423,7 +429,7 @@ impl GuestHeap {
         }
         let units = u32::try_from(len.max(1).div_ceil(UNIT as usize)).ok()?;
 
-        let mut inner = self.inner.lock().expect("guest-heap mutex poisoned");
+        let mut inner = lock(&self.inner);
         let offset = match Self::try_chunks(&mut inner, units) {
             Some(offset) => offset,
             None => {
@@ -458,7 +464,7 @@ impl GuestHeap {
         }
         let units = u32::try_from(len.max(1).div_ceil(UNIT as usize)).ok()?;
 
-        let mut inner = self.inner.lock().expect("guest-heap mutex poisoned");
+        let mut inner = lock(&self.inner);
         let offset = if let Some(offset) = Self::try_chunks(&mut inner, units) {
             offset
         } else {
@@ -523,7 +529,7 @@ impl GuestHeap {
     /// without any parking, so the arena stays ahead of allocations that
     /// arrive without a store.
     pub(crate) fn maybe_refill(&self, store: &mut StoreMut<'_>) {
-        let mut inner = self.inner.lock().expect("guest-heap mutex poisoned");
+        let mut inner = lock(&self.inner);
         if inner.free_bytes >= LOW_WATER_BYTES && inner.pending_want == 0 {
             return;
         }
@@ -614,7 +620,7 @@ impl GuestHeap {
     /// the offset was a live allocation (unknown offsets are rejected and
     /// logged — double-frees and fabricated pointers must not corrupt state).
     pub(crate) fn free_offset(&self, offset: u32) -> bool {
-        let mut inner = self.inner.lock().expect("guest-heap mutex poisoned");
+        let mut inner = lock(&self.inner);
         let Some(live) = inner.live.remove(&offset) else {
             integrity_warn("rejecting free of unknown guest offset");
             return false;
@@ -639,7 +645,7 @@ impl GuestHeap {
         }
         let offset = (ptr as u64 - self.base as u64) as u32;
         {
-            let inner = self.inner.lock().expect("guest-heap mutex poisoned");
+            let inner = lock(&self.inner);
             match inner.live.get(&offset) {
                 None => {
                     integrity_warn("rejecting free of unknown in-range pointer");
@@ -658,18 +664,18 @@ impl GuestHeap {
     /// Requested length of a live allocation, if any.
     #[allow(dead_code)] // consumed by the buffer finalizers (next commit)
     pub(crate) fn live_len(&self, offset: u32) -> Option<u32> {
-        let inner = self.inner.lock().expect("guest-heap mutex poisoned");
+        let inner = lock(&self.inner);
         inner.live.get(&offset).map(|l| l.len)
     }
 
     #[cfg(test)]
     fn free_bytes(&self) -> u64 {
-        self.inner.lock().unwrap().free_bytes
+        lock(&self.inner).free_bytes
     }
 
     #[cfg(test)]
     fn live_count(&self) -> usize {
-        self.inner.lock().unwrap().live.len()
+        lock(&self.inner).live.len()
     }
 }
 
@@ -756,6 +762,10 @@ impl GuestHeap {
 
 /// Allocate a V8 backing store inside guest memory. Returns a host pointer,
 /// or null when the heap is exhausted/gone (V8 then throws a RangeError).
+///
+/// V8 calls this from its native frames, which a panic must not unwind into:
+/// one returns null too. Under an import of the guest, which grows its memory
+/// here, the import resumes it.
 #[unsafe(no_mangle)]
 pub extern "C" fn napi_host_guest_heap_alloc(
     ctx: *const c_void,
@@ -765,6 +775,12 @@ pub extern "C" fn napi_host_guest_heap_alloc(
     if ctx.is_null() {
         return std::ptr::null_mut();
     }
+    crate::ffi_guard::guarded("guest heap alloc", std::ptr::null_mut(), || {
+        guest_heap_alloc(ctx, length, zero)
+    })
+}
+
+fn guest_heap_alloc(ctx: *const c_void, length: usize, zero: i32) -> *mut c_void {
     // SAFETY: `ctx` is a live GuestHeapCtx owned by the calling allocator.
     let ctx = unsafe { &*ctx.cast::<GuestHeapCtx>() };
     let Some(heap) = ctx.heap.upgrade() else {
@@ -777,7 +793,13 @@ pub extern "C" fn napi_host_guest_heap_alloc(
         .env
         .async_env()
         .with_if_in_reach(|mut env| {
-            heap.alloc_with_store(&mut env.as_store_mut(), length, zero != 0)
+            let alloc = std::panic::AssertUnwindSafe(|| {
+                heap.alloc_with_store(&mut env.as_store_mut(), length, zero != 0)
+            });
+            std::panic::catch_unwind(alloc).unwrap_or_else(|panic| {
+                crate::guest::callback::stash_host_panic(panic);
+                None
+            })
         })
         .unwrap_or_else(|| heap.alloc(length, zero != 0));
     match offset {
@@ -807,9 +829,13 @@ pub extern "C" fn napi_host_guest_heap_free(
     if addr < ctx.base || (addr - ctx.base) as u64 >= ctx.len {
         return 0;
     }
-    if let Some(heap) = ctx.heap.upgrade() {
-        heap.free_host_ptr(data.cast(), length);
-    }
+    // In range, the pointer is the heap's whatever happens below: a panic
+    // must not hand it to the host allocator.
+    crate::ffi_guard::guarded("guest heap free", (), || {
+        if let Some(heap) = ctx.heap.upgrade() {
+            heap.free_host_ptr(data.cast(), length);
+        }
+    });
     1
 }
 
@@ -819,7 +845,8 @@ pub extern "C" fn napi_host_guest_heap_free(
 pub extern "C" fn napi_host_guest_heap_release(ctx: *mut c_void) {
     if !ctx.is_null() {
         // SAFETY: `ctx` came from `make_alloc_ctx` and is released exactly once.
-        drop(unsafe { Box::from_raw(ctx.cast::<GuestHeapCtx>()) });
+        let ctx = unsafe { Box::from_raw(ctx.cast::<GuestHeapCtx>()) };
+        crate::ffi_guard::guarded("guest heap release", (), || drop(ctx));
     }
 }
 
@@ -837,14 +864,17 @@ pub extern "C" fn napi_host_guest_heap_buffer_finalize(_data: *mut c_void, hint:
     // SAFETY: `hint` came from `make_finalize_ctx`; the bridge calls this
     // exactly once per successfully created buffer.
     let ctx = unsafe { Box::from_raw(hint.cast::<GuestHeapFinalizeCtx>()) };
-    if let Some(heap) = ctx.heap.upgrade() {
-        heap.free_offset(ctx.offset);
-    }
+    crate::ffi_guard::guarded("guest heap buffer finalize", (), || {
+        if let Some(heap) = ctx.heap.upgrade() {
+            heap.free_offset(ctx.offset);
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::panic::AssertUnwindSafe;
     use wasmer_engine::{AsStoreMut, Memory, MemoryType, Store};
 
     fn shared_heap(
@@ -894,6 +924,33 @@ mod tests {
         assert_eq!(status, 1);
         assert!(env.is_null());
         assert_eq!(Arc::weak_count(&heap), weak_before);
+    }
+
+    /// V8 frees backing stores from its deleters, which a panic cannot
+    /// unwind out of. A panic with the heap locked (growing the memory,
+    /// charging the budget) must not make every later allocation and free
+    /// panic on the poisoned lock, which would abort the process.
+    #[test]
+    fn the_heap_serves_v8_after_a_panic_with_its_lock_held() {
+        let mut store = Store::default();
+        let (_memory, heap) = shared_heap(&mut store, ResourceBudget::unlimited());
+        let ctx = heap.make_alloc_ctx(napi_env(&mut store));
+        let before = napi_host_guest_heap_alloc(ctx, 4096, 1);
+        assert!(!before.is_null());
+
+        let poisoned = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let _inner = lock(&heap.inner);
+            panic!("the budget panicked");
+        }));
+        assert!(poisoned.is_err());
+        assert!(heap.inner.is_poisoned());
+
+        let after = napi_host_guest_heap_alloc(ctx, 4096, 1);
+        assert!(!after.is_null());
+        assert_eq!(napi_host_guest_heap_free(ctx, before, 4096), 1);
+        assert_eq!(napi_host_guest_heap_free(ctx, after, 4096), 1);
+        assert_eq!(heap.live_count(), 0);
+        napi_host_guest_heap_release(ctx);
     }
 
     #[test]
