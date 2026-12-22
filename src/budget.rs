@@ -1054,6 +1054,31 @@ pub unsafe extern "C" fn napi_host_near_heap_limit_grant(
     young_large_objects: usize,
     reconcile_out: *mut i32,
 ) -> usize {
+    // SAFETY: the caller keeps this function's contract, which is `near_heap_limit_grant`'s.
+    crate::ffi_guard::guarded(
+        "napi_host_near_heap_limit_grant",
+        current_limit.saturating_add(HEAP_PAGE),
+        || unsafe {
+            near_heap_limit_grant(
+                data,
+                current_limit,
+                _initial_limit,
+                committed_old_generation,
+                young_large_objects,
+                reconcile_out,
+            )
+        },
+    )
+}
+
+unsafe fn near_heap_limit_grant(
+    data: *const c_void,
+    current_limit: usize,
+    _initial_limit: usize,
+    committed_old_generation: usize,
+    young_large_objects: usize,
+    reconcile_out: *mut i32,
+) -> usize {
     if data.is_null() {
         return current_limit;
     }
@@ -1130,6 +1155,25 @@ pub unsafe extern "C" fn napi_host_heap_reconcile(
     used: usize,
     limit_out: *mut usize,
 ) -> i32 {
+    // SAFETY: the caller keeps this function's contract, which is `heap_reconcile`'s.
+    crate::ffi_guard::guarded("napi_host_heap_reconcile", 0, || unsafe {
+        heap_reconcile(
+            data,
+            committed_old_generation,
+            young_large_objects,
+            used,
+            limit_out,
+        )
+    })
+}
+
+unsafe fn heap_reconcile(
+    data: *const c_void,
+    committed_old_generation: usize,
+    young_large_objects: usize,
+    used: usize,
+    limit_out: *mut usize,
+) -> i32 {
     if data.is_null() || limit_out.is_null() {
         return 0;
     }
@@ -1181,6 +1225,13 @@ pub unsafe extern "C" fn napi_host_heap_reconcile(
 /// As [`napi_host_near_heap_limit_grant`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_host_heap_lease_pending(data: *const c_void) -> i32 {
+    // SAFETY: the caller keeps this function's contract, which is `heap_lease_pending`'s.
+    crate::ffi_guard::guarded("napi_host_heap_lease_pending", 0, || unsafe {
+        heap_lease_pending(data)
+    })
+}
+
+unsafe fn heap_lease_pending(data: *const c_void) -> i32 {
     if data.is_null() {
         return 0;
     }
@@ -1195,6 +1246,13 @@ pub unsafe extern "C" fn napi_host_heap_lease_pending(data: *const c_void) -> i3
 /// As [`napi_host_near_heap_limit_grant`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_host_heap_old_limit(data: *const c_void) -> u64 {
+    // SAFETY: the caller keeps this function's contract, which is `heap_old_limit`'s.
+    crate::ffi_guard::guarded("napi_host_heap_old_limit", 0, || unsafe {
+        heap_old_limit(data)
+    })
+}
+
+unsafe fn heap_old_limit(data: *const c_void) -> u64 {
     if data.is_null() {
         return 0;
     }
@@ -1211,6 +1269,13 @@ pub unsafe extern "C" fn napi_host_heap_old_limit(data: *const c_void) -> u64 {
 /// [`ResourceBudget::bridge_reference`] and not yet released.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_host_bookkeeping_charge(budget: *const c_void, bytes: u64) -> i32 {
+    // SAFETY: the caller keeps this function's contract, which is `bookkeeping_charge`'s.
+    crate::ffi_guard::guarded("napi_host_bookkeeping_charge", 0, || unsafe {
+        bookkeeping_charge(budget, bytes)
+    })
+}
+
+unsafe fn bookkeeping_charge(budget: *const c_void, bytes: u64) -> i32 {
     if budget.is_null() {
         return 0;
     }
@@ -1225,6 +1290,13 @@ pub unsafe extern "C" fn napi_host_bookkeeping_charge(budget: *const c_void, byt
 /// As [`napi_host_bookkeeping_charge`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_host_bookkeeping_uncharge(budget: *const c_void, bytes: u64) {
+    // SAFETY: the caller keeps this function's contract, which is `bookkeeping_uncharge`'s.
+    crate::ffi_guard::guarded("napi_host_bookkeeping_uncharge", (), || unsafe {
+        bookkeeping_uncharge(budget, bytes)
+    })
+}
+
+unsafe fn bookkeeping_uncharge(budget: *const c_void, bytes: u64) {
     if budget.is_null() {
         return;
     }
@@ -1240,6 +1312,13 @@ pub unsafe extern "C" fn napi_host_bookkeeping_uncharge(budget: *const c_void, b
 /// unusable afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_host_budget_release(budget: *const c_void) {
+    // SAFETY: the caller keeps this function's contract, which is `budget_release`'s.
+    crate::ffi_guard::guarded("napi_host_budget_release", (), || unsafe {
+        budget_release(budget)
+    })
+}
+
+unsafe fn budget_release(budget: *const c_void) {
     if !budget.is_null() {
         // SAFETY: see the function's safety contract.
         drop(unsafe { Arc::from_raw(budget as *const ResourceBudget) });
@@ -1270,6 +1349,13 @@ pub unsafe extern "C" fn napi_host_memory_charge(
     bytes: u64,
     soft: i32,
 ) -> i32 {
+    // SAFETY: the caller keeps this function's contract, which is `memory_charge`'s.
+    crate::ffi_guard::guarded("napi_host_memory_charge", 0, || unsafe {
+        memory_charge(budget, pool, bytes, soft)
+    })
+}
+
+unsafe fn memory_charge(budget: *const c_void, pool: u32, bytes: u64, soft: i32) -> i32 {
     let Some(pool) = provider_pool(pool) else {
         return 0;
     };
@@ -1292,6 +1378,13 @@ pub unsafe extern "C" fn napi_host_memory_charge(
 /// As [`napi_host_bookkeeping_charge`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_host_memory_uncharge(budget: *const c_void, pool: u32, bytes: u64) {
+    // SAFETY: the caller keeps this function's contract, which is `memory_uncharge`'s.
+    crate::ffi_guard::guarded("napi_host_memory_uncharge", (), || unsafe {
+        memory_uncharge(budget, pool, bytes)
+    })
+}
+
+unsafe fn memory_uncharge(budget: *const c_void, pool: u32, bytes: u64) {
     let Some(pool) = provider_pool(pool) else {
         return;
     };
@@ -1310,6 +1403,13 @@ pub unsafe extern "C" fn napi_host_memory_uncharge(budget: *const c_void, pool: 
 /// `budget` must be a live reference from [`ResourceBudget::bridge_reference`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn napi_host_budget_retain(budget: *const c_void) {
+    // SAFETY: the caller keeps this function's contract, which is `budget_retain`'s.
+    crate::ffi_guard::guarded("napi_host_budget_retain", (), || unsafe {
+        budget_retain(budget)
+    })
+}
+
+unsafe fn budget_retain(budget: *const c_void) {
     if !budget.is_null() {
         // SAFETY: see the function's safety contract.
         unsafe { Arc::increment_strong_count(budget as *const ResourceBudget) };

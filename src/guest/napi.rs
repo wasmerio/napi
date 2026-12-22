@@ -16,7 +16,7 @@ use crate::{
     budget::UNCHARGED_HOST_COPY_BYTES,
     guest::{
         MAX_GUEST_CSTRING_SCAN, MAX_NAPI_BIGINT_WORDS, MAX_NAPI_CALLBACK_ARGS,
-        callback::take_pending_guest_unwind,
+        callback::{guest_unwinding, take_pending_guest_unwind},
     },
     snapi::*,
 };
@@ -123,11 +123,14 @@ fn guest_heap_alloc_ctx(
 /// stashed one. wasmer re-raises it, and the same happens at each outer import
 /// layer until the runner handles it, ending just this guest instance. Callers
 /// propagate with `?`.
-fn bridge<R>(
+pub(super) fn bridge<R>(
     cx: &mut Cx<'_>,
     guest_env: u32,
     f: impl FnOnce(SnapiEnv) -> R,
 ) -> Result<R, RuntimeError> {
+    // What a trampoline stashes is for the bridge call it runs under, which
+    // takes it: none is left from another.
+    debug_assert!(!guest_unwinding(), "an unwind outlived its bridge call");
     // Only an env under a budget has a heap to settle afterwards.
     let (snapi_env, budgeted) = cx.napi_env(guest_env);
     let r = f(snapi_env);
@@ -140,6 +143,8 @@ fn bridge<R>(
     if !snapi_env.is_null() && budgeted && cx.napi_env(guest_env).1 {
         unsafe { snapi_bridge_unofficial_settle_heap(snapi_env) };
     }
+    // Settling cannot enter the guest, so it stashes nothing.
+    debug_assert!(!guest_unwinding(), "settling the heap stashed an unwind");
     if let Some(error) = unwind {
         return Err(error);
     }
