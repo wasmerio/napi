@@ -756,6 +756,10 @@ impl GuestHeap {
 
 /// Allocate a V8 backing store inside guest memory. Returns a host pointer,
 /// or null when the heap is exhausted/gone (V8 then throws a RangeError).
+///
+/// V8 calls this from its native frames, which a panic must not unwind into:
+/// one returns null too. Under an import of the guest, which grows its memory
+/// here, the import resumes it.
 #[unsafe(no_mangle)]
 pub extern "C" fn napi_host_guest_heap_alloc(
     ctx: *const c_void,
@@ -765,6 +769,13 @@ pub extern "C" fn napi_host_guest_heap_alloc(
     if ctx.is_null() {
         return std::ptr::null_mut();
     }
+    std::panic::catch_unwind(|| guest_heap_alloc(ctx, length, zero)).unwrap_or_else(|_| {
+        eprintln!("[guest heap] the host panicked allocating a backing store");
+        std::ptr::null_mut()
+    })
+}
+
+fn guest_heap_alloc(ctx: *const c_void, length: usize, zero: i32) -> *mut c_void {
     // SAFETY: `ctx` is a live GuestHeapCtx owned by the calling allocator.
     let ctx = unsafe { &*ctx.cast::<GuestHeapCtx>() };
     let Some(heap) = ctx.heap.upgrade() else {
@@ -777,7 +788,13 @@ pub extern "C" fn napi_host_guest_heap_alloc(
         .env
         .async_env()
         .with_if_in_reach(|mut env| {
-            heap.alloc_with_store(&mut env.as_store_mut(), length, zero != 0)
+            let alloc = std::panic::AssertUnwindSafe(|| {
+                heap.alloc_with_store(&mut env.as_store_mut(), length, zero != 0)
+            });
+            std::panic::catch_unwind(alloc).unwrap_or_else(|panic| {
+                crate::guest::callback::stash_host_panic(panic);
+                None
+            })
         })
         .unwrap_or_else(|| heap.alloc(length, zero != 0));
     match offset {
