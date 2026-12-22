@@ -1,4 +1,10 @@
-use std::{cell::Cell, ffi::c_void, sync::Arc};
+use std::{
+    any::Any,
+    cell::Cell,
+    ffi::c_void,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    sync::Arc,
+};
 
 use wasmer_engine::sys::vm::TrapCode;
 use wasmer_engine::{AsyncEnv, FunctionEnv, FunctionEnvMut, RuntimeError, Value};
@@ -6,12 +12,23 @@ use wasmer_engine::{AsyncEnv, FunctionEnv, FunctionEnvMut, RuntimeError, Value};
 use super::callback_cache::CachedGuestCallback;
 use crate::{NapiEnv, snapi::SnapiEnv};
 
+/// What ended a guest callback and what its guest must unwind with.
+enum PendingUnwind {
+    /// The exit of its process, an abort by the host: the enclosing import
+    /// returns it to Wasmer.
+    Error(RuntimeError),
+    /// A host panic in the guest function, its syscalls for one. Unwinding
+    /// through V8's native frames aborts the process, so the trampoline
+    /// catches it, and the enclosing import resumes it, as a panic in any
+    /// other import unwinds.
+    Panic(Box<dyn Any + Send>),
+}
+
 thread_local! {
-    /// The error that ended a guest callback and that its guest must unwind
-    /// with: the exit of its process, an abort by the host. The trampoline
-    /// cannot propagate an error through V8's native frames. The enclosing
-    /// N-API import retrieves it and returns it to Wasmer.
-    static PENDING_UNWIND: Cell<Option<RuntimeError>> = const { Cell::new(None) };
+    /// What a callback trampoline left for the enclosing N-API import: the
+    /// trampoline cannot propagate an error or a panic through V8's native
+    /// frames. The import retrieves it ([`take_pending_guest_unwind`]).
+    static PENDING_UNWIND: Cell<Option<PendingUnwind>> = const { Cell::new(None) };
 }
 
 /// Whether an error that ended a guest callback has to unwind the guest that
@@ -35,25 +52,62 @@ fn unwinds_guest(err: &RuntimeError) -> bool {
 /// If a guest callback ended with an error its guest must unwind with, stash
 /// it so the enclosing import boundary can re-raise it, and report whether it
 /// did. Other errors return `false` and are left for the caller to log.
-///
-/// The first error wins: a callback that runs while one is already stashed
-/// (JavaScript went on after the bridge reported the first as an exception)
-/// must not replace the error its guest ends with.
 fn stash_guest_unwind(err: &RuntimeError) -> bool {
     if !unwinds_guest(err) {
         return false;
     }
-    PENDING_UNWIND.with(|pending| {
-        let first = pending.take();
-        pending.set(Some(first.unwrap_or_else(|| err.clone())));
-    });
+    stash(PendingUnwind::Error(err.clone()));
     true
 }
 
+/// Stashes `unwind` unless one is stashed already. The first wins: it is
+/// what the guest ends with, and no guest code runs after it on this thread
+/// ([`guest_unwinding`]), so another can only come from what JavaScript does
+/// meanwhile.
+fn stash(unwind: PendingUnwind) {
+    PENDING_UNWIND.with(|pending| {
+        let first = pending.take();
+        pending.set(Some(first.unwrap_or(unwind)));
+    });
+}
+
+/// Stashes `panic`, a host panic under an import of a guest that is in
+/// reach, for that import to resume ([`take_pending_guest_unwind`]).
+pub(crate) fn stash_host_panic(panic: Box<dyn Any + Send>) {
+    stash(PendingUnwind::Panic(panic));
+}
+
+/// Whether a guest on this thread has to unwind once the bridge call beneath
+/// is over. Until then it does not run: its thread exited or was killed, and
+/// the kernel may have forgotten its task, so each syscall it made would be
+/// one from an unknown task.
+fn guest_unwinding() -> bool {
+    PENDING_UNWIND.with(|pending| {
+        let unwind = pending.take();
+        let unwinding = unwind.is_some();
+        pending.set(unwind);
+        unwinding
+    })
+}
+
 /// Take the pending error stashed by a callback trampoline, if any: what an
-/// import boundary does when its bridge call is over.
+/// import boundary does when its bridge call is over. A host panic stashed
+/// by a trampoline resumes here, in the import, which can unwind.
 pub(crate) fn take_pending_guest_unwind() -> Option<RuntimeError> {
-    PENDING_UNWIND.take()
+    match PENDING_UNWIND.take()? {
+        PendingUnwind::Error(error) => Some(error),
+        PendingUnwind::Panic(panic) => resume_unwind(panic),
+    }
+}
+
+/// Runs the body of an `extern "C"` trampoline, which must not unwind into
+/// V8: a panic outside the guest function's call (which [`dispatch`] catches
+/// itself) returns `fallback`.
+fn guarded<T>(trampoline: &str, fallback: T, f: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
+        eprintln!("[{trampoline} trampoline] the host panicked");
+        fallback
+    })
 }
 
 /// What [`snapi_host_invoke_wasm_callback`] returns in place of a value id
@@ -93,8 +147,9 @@ impl CallbackInvocationCtx {
 enum Refused {
     /// JavaScript cannot enter this guest from where it runs.
     OutOfReach,
-    /// The function does not exist, or the thread is too deep in callbacks.
-    /// The trampoline returns the null id.
+    /// The function does not exist, the thread is too deep in callbacks, or
+    /// the guest has to unwind ([`guest_unwinding`]). The trampoline returns
+    /// the null id.
     NotCalled,
 }
 
@@ -113,17 +168,32 @@ enum Refused {
 /// The one slice this takes of the store is for the function itself. How
 /// deep the thread is in such calls is the driver's to say (see `drive`),
 /// which is where `call` gets `None` from.
+///
+/// A guest that has to unwind is not called again ([`guest_unwinding`]). A
+/// host panic in the call is stashed for the enclosing import to resume, as
+/// an error that ends the guest is.
 fn dispatch(
     mut cx: AsyncEnv<NapiEnv>,
     wasm_fn_ptr: u32,
     trampoline: &str,
     call: impl FnOnce(&CachedGuestCallback, &mut AsyncEnv<NapiEnv>) -> Option<Result<u32, RuntimeError>>,
 ) -> Result<u32, Refused> {
+    if guest_unwinding() {
+        return Err(Refused::NotCalled);
+    }
     let func = cx
         .with_if_in_reach(|mut env| guest_function(&mut env, wasm_fn_ptr))
         .ok_or(Refused::OutOfReach)?
         .ok_or(Refused::NotCalled)?;
-    let Some(result) = call(&func, &mut cx) else {
+    // The function is called under an import of its guest (it was in reach),
+    // so that import is there to resume a panic.
+    let called = catch_unwind(AssertUnwindSafe(|| call(&func, &mut cx)));
+    let called = called.unwrap_or_else(|panic| {
+        eprintln!("[{trampoline} trampoline] the host panicked calling a guest function");
+        stash_host_panic(panic);
+        Some(Ok(0))
+    });
+    let Some(result) = called else {
         eprintln!("[{trampoline} trampoline] reentrancy depth limit exceeded");
         return Err(Refused::NotCalled);
     };
@@ -182,6 +252,17 @@ pub extern "C" fn snapi_host_invoke_wasm_callback(
         eprintln!("[callback trampoline] no active callback scope available");
         return 0;
     }
+    guarded("callback", 0, || {
+        invoke_wasm_callback(callback_ctx, guest_env, wasm_fn_ptr, callback_arg)
+    })
+}
+
+fn invoke_wasm_callback(
+    callback_ctx: *mut c_void,
+    guest_env: u32,
+    wasm_fn_ptr: u32,
+    callback_arg: u32,
+) -> u32 {
     // SAFETY: `callback_ctx` is the context `install_callback_ctx` gave the
     // env, which lives at least as long as the env's agent points to it. It
     // is only used here: the guest function can release the env, and the
@@ -225,15 +306,17 @@ pub extern "C" fn snapi_host_invoke_wasm_finalizer(
         // when the guest instance is going away regardless). Nothing to do.
         return 0;
     }
-    // SAFETY: as in `snapi_host_invoke_wasm_callback`.
-    let cx = unsafe { &*(callback_ctx as *const CallbackInvocationCtx) }.async_env();
+    guarded("finalizer", 0, || {
+        // SAFETY: as in `snapi_host_invoke_wasm_callback`.
+        let cx = unsafe { &*(callback_ctx as *const CallbackInvocationCtx) }.async_env();
 
-    // A finalizer may itself create and free values and trigger more
-    // callbacks: it has the reentrancy bound of the callback trampoline.
-    dispatch(cx, wasm_fn_ptr, "finalizer", |func, cx| {
-        func.call_finalizer(cx, guest_env, data, hint)
+        // A finalizer may itself create and free values and trigger more
+        // callbacks: it has the reentrancy bound of the callback trampoline.
+        dispatch(cx, wasm_fn_ptr, "finalizer", |func, cx| {
+            func.call_finalizer(cx, guest_env, data, hint)
+        })
+        .unwrap_or(0)
     })
-    .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -613,6 +696,108 @@ mod tests {
             },
         );
         assert_eq!(run_export(&mut store, &instance), 0b1111);
+    }
+
+    /// Calls the finalizer at `index` of `ctx` as the bridge does, and
+    /// returns what the trampoline returned.
+    fn finalizer(ctx: *mut c_void, index: u32) -> u32 {
+        snapi_host_invoke_wasm_finalizer(ctx, 0, index, 0, 0)
+    }
+
+    #[test]
+    fn a_guest_that_has_to_unwind_is_not_entered_again() {
+        // A guest function exits its thread, as an EdgeJS thread does that
+        // aborts. JavaScript goes on until the bridge call returns, but the
+        // thread is gone, and so may be its task in the kernel: the guest
+        // does not run again before its import unwound it.
+        let mut store = Store::default();
+        let (_env, _ctx, instance) = guest(
+            &mut store,
+            r#"(module
+              (import "host" "outer" (func $outer (result i32)))
+              (import "host" "exit" (func $exit (result i32)))
+              (table (export "table") 3 3 funcref)
+              (elem (i32.const 0) $exits $leaf $finalize)
+              (func $exits (param i32 i32) (result i32) call $exit)
+              (func $leaf (param i32 i32) (result i32) i32.const 17)
+              (func $finalize (param i32 i32 i32) (result i32) i32.const 17)
+              (func (export "run") (result i32) call $outer))"#,
+            |store, env, ctx| {
+                let exit = Function::new_typed(store, || -> Result<i32, RuntimeError> {
+                    Err(RuntimeError::user(Box::new(Exit(7))))
+                });
+                let outer = import(store, env, move |_: &mut Cx<'_>| -> i32 {
+                    let exited = callback(ctx, 0);
+                    // Neither a callback nor a finalizer runs the guest.
+                    let callback_refused = callback(ctx, 1) == 0;
+                    let finalizer_refused = finalizer(ctx, 2) == 0;
+                    let stashed = take_pending_guest_unwind()
+                        .is_some_and(|error| matches!(error.downcast_ref::<Exit>(), Some(Exit(7))));
+                    // Once its import took the error, the guest runs again.
+                    let again = callback(ctx, 1) == 17 && finalizer(ctx, 2) == 17;
+                    i32::from(exited == 0) << 4
+                        | i32::from(callback_refused) << 3
+                        | i32::from(finalizer_refused) << 2
+                        | i32::from(stashed) << 1
+                        | i32::from(again)
+                });
+                vec![("outer", outer), ("exit", exit)]
+            },
+        );
+        assert_eq!(run_export(&mut store, &instance), 0b11111);
+    }
+
+    #[test]
+    fn a_host_panic_in_a_callback_unwinds_its_import_not_the_process() {
+        // A guest function's syscall panics, as the kernel's did for a task it
+        // forgot. Unwinding through V8's frames would abort the process: the
+        // trampoline catches the panic, and the import beneath resumes it.
+        let mut store = Store::default();
+        let (_env, _ctx, instance) = guest(
+            &mut store,
+            r#"(module
+              (import "host" "outer" (func $outer (result i32)))
+              (import "host" "panics" (func $panics (result i32)))
+              (table (export "table") 3 3 funcref)
+              (elem (i32.const 0) $calls_panics $leaf $finalize_panics)
+              (func $calls_panics (param i32 i32) (result i32) call $panics)
+              (func $leaf (param i32 i32) (result i32) i32.const 17)
+              (func $finalize_panics (param i32 i32 i32) (result i32) call $panics)
+              (func (export "run") (result i32) call $outer))"#,
+            |store, env, ctx| {
+                let panics = Function::new_typed(store, || -> i32 {
+                    std::panic::panic_any("syscall from an unknown task")
+                });
+                let outer = import(store, env, move |_: &mut Cx<'_>| -> i32 {
+                    let resumed = || {
+                        let panicked = std::panic::catch_unwind(take_pending_guest_unwind);
+                        let message = panicked.err().and_then(|panic| {
+                            panic
+                                .downcast_ref::<&str>()
+                                .map(|message| message.to_string())
+                        });
+                        message.as_deref() == Some("syscall from an unknown task")
+                    };
+                    let returned = callback(ctx, 0) == 0;
+                    // The guest has to unwind: it is not entered again.
+                    let refused = callback(ctx, 1) == 0;
+                    let callback_resumed = resumed();
+                    // A finalizer's panic takes the same way.
+                    let finalized = finalizer(ctx, 2) == 0;
+                    let finalizer_resumed = resumed();
+                    // The store is given back and the guest runs again.
+                    let again = callback(ctx, 1) == 17;
+                    i32::from(returned) << 5
+                        | i32::from(refused) << 4
+                        | i32::from(callback_resumed) << 3
+                        | i32::from(finalized) << 2
+                        | i32::from(finalizer_resumed) << 1
+                        | i32::from(again)
+                });
+                vec![("outer", outer), ("panics", panics)]
+            },
+        );
+        assert_eq!(run_export(&mut store, &instance), 0b111111);
     }
 
     #[test]
