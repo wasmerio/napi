@@ -10,7 +10,11 @@ use wasmer_engine::sys::vm::TrapCode;
 use wasmer_engine::{AsyncEnv, FunctionEnv, FunctionEnvMut, RuntimeError, Value};
 
 use super::callback_cache::CachedGuestCallback;
-use crate::{NapiEnv, snapi::SnapiEnv};
+use crate::{
+    NapiEnv,
+    ffi_guard::{guarded, report_panic},
+    snapi::SnapiEnv,
+};
 
 /// What ended a guest callback and what its guest must unwind with.
 enum PendingUnwind {
@@ -81,7 +85,7 @@ pub(crate) fn stash_host_panic(panic: Box<dyn Any + Send>) {
 /// is over. Until then it does not run: its thread exited or was killed, and
 /// the kernel may have forgotten its task, so each syscall it made would be
 /// one from an unknown task.
-fn guest_unwinding() -> bool {
+pub(crate) fn guest_unwinding() -> bool {
     PENDING_UNWIND.with(|pending| {
         let unwind = pending.take();
         let unwinding = unwind.is_some();
@@ -98,16 +102,6 @@ pub(crate) fn take_pending_guest_unwind() -> Option<RuntimeError> {
         PendingUnwind::Error(error) => Some(error),
         PendingUnwind::Panic(panic) => resume_unwind(panic),
     }
-}
-
-/// Runs the body of an `extern "C"` trampoline, which must not unwind into
-/// V8: a panic outside the guest function's call (which [`dispatch`] catches
-/// itself) returns `fallback`.
-fn guarded<T>(trampoline: &str, fallback: T, f: impl FnOnce() -> T) -> T {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| {
-        eprintln!("[{trampoline} trampoline] the host panicked");
-        fallback
-    })
 }
 
 /// What [`snapi_host_invoke_wasm_callback`] returns in place of a value id
@@ -189,7 +183,7 @@ fn dispatch(
     // so that import is there to resume a panic.
     let called = catch_unwind(AssertUnwindSafe(|| call(&func, &mut cx)));
     let called = called.unwrap_or_else(|panic| {
-        eprintln!("[{trampoline} trampoline] the host panicked calling a guest function");
+        report_panic(trampoline);
         stash_host_panic(panic);
         Some(Ok(0))
     });
@@ -252,7 +246,7 @@ pub extern "C" fn snapi_host_invoke_wasm_callback(
         eprintln!("[callback trampoline] no active callback scope available");
         return 0;
     }
-    guarded("callback", 0, || {
+    guarded("callback trampoline", 0, || {
         invoke_wasm_callback(callback_ctx, guest_env, wasm_fn_ptr, callback_arg)
     })
 }
@@ -306,7 +300,7 @@ pub extern "C" fn snapi_host_invoke_wasm_finalizer(
         // when the guest instance is going away regardless). Nothing to do.
         return 0;
     }
-    guarded("finalizer", 0, || {
+    guarded("finalizer trampoline", 0, || {
         // SAFETY: as in `snapi_host_invoke_wasm_callback`.
         let cx = unsafe { &*(callback_ctx as *const CallbackInvocationCtx) }.async_env();
 
@@ -798,6 +792,73 @@ mod tests {
             },
         );
         assert_eq!(run_export(&mut store, &instance), 0b111111);
+    }
+
+    /// A guest whose function at index 0 calls the import `ends`, which
+    /// `ends` makes, under an N-API import that runs it in a bridge call, as
+    /// every N-API import that can run JavaScript does.
+    fn guest_ending_under_a_bridge_call(
+        store: &mut Store,
+        ends: impl FnOnce(&mut Store) -> Function,
+    ) -> Instance {
+        let (_env, _ctx, instance) = guest(
+            store,
+            r#"(module
+              (import "host" "outer" (func $outer (result i32)))
+              (import "host" "ends" (func $ends (result i32)))
+              (table (export "table") 1 1 funcref)
+              (elem (i32.const 0) $calls_ends)
+              (func $calls_ends (param i32 i32) (result i32) call $ends)
+              (func (export "run") (result i32) call $outer))"#,
+            |store, env, ctx| {
+                let ends = ends(store);
+                // The guest env 0 stands for no bridge env: the bridge call is
+                // JavaScript calling the guest function, and nothing else.
+                let outer = import(store, env, move |cx: &mut Cx<'_>| {
+                    super::super::napi::bridge(cx, 0, |_| callback(ctx, 0) as i32)
+                });
+                vec![("outer", outer), ("ends", ends)]
+            },
+        );
+        instance
+    }
+
+    #[test]
+    fn a_bridge_call_returns_the_error_that_ended_its_guest() {
+        let mut store = Store::default();
+        let instance = guest_ending_under_a_bridge_call(&mut store, |store| {
+            Function::new_typed(store, || -> Result<i32, RuntimeError> {
+                Err(RuntimeError::user(Box::new(Exit(7))))
+            })
+        });
+        let run = instance.exports.get_function("run").unwrap().clone();
+        let error = run.call(&mut store, &[]).expect_err("the guest exited");
+        assert!(matches!(error.downcast_ref::<Exit>(), Some(Exit(7))));
+        assert!(take_pending_guest_unwind().is_none());
+    }
+
+    #[test]
+    fn a_host_panic_under_a_bridge_call_unwinds_to_the_caller_of_the_guest() {
+        // The panic a trampoline caught resumes in the bridge call's import
+        // and leaves the guest through Wasmer, which carries host panics
+        // through guest frames, to whoever called the guest: for a WASIX
+        // guest, the execution layer, which kills its process.
+        let mut store = Store::default();
+        let instance = guest_ending_under_a_bridge_call(&mut store, |store| {
+            Function::new_typed(store, || -> i32 {
+                std::panic::panic_any("syscall from an unknown task")
+            })
+        });
+        let run = instance.exports.get_function("run").unwrap().clone();
+        let panicked = std::panic::catch_unwind(AssertUnwindSafe(|| run.call(&mut store, &[])))
+            .expect_err("the panic reaches the caller");
+        assert_eq!(
+            panicked.downcast_ref::<&str>(),
+            Some(&"syscall from an unknown task")
+        );
+        assert!(!guest_unwinding());
+        drop(instance);
+        drop(store);
     }
 
     #[test]

@@ -5,6 +5,7 @@ mod ctx;
 mod env;
 #[cfg(feature = "extension")]
 mod extension;
+mod ffi_guard;
 mod guest;
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
 mod guest_heap;
