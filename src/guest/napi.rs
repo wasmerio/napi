@@ -22,7 +22,7 @@ use crate::{
 };
 
 use super::{
-    BridgeName, abi, compat,
+    BridgeName, GuestFatalError, abi, compat, fatal_error_text,
     import::{Cx, import},
     util::*,
 };
@@ -5340,38 +5340,10 @@ fn guest_napi_fatal_error(
     loc_len: u32,
     msg_ptr: u32,
     msg_len: u32,
-) -> i32 {
-    // Read location and message from guest memory
-    let loc = if loc_ptr != 0 {
-        let len = if loc_len == 0xFFFFFFFFu32 {
-            read_guest_c_string(&mut env, loc_ptr)
-                .map(|v| v.len())
-                .unwrap_or(0)
-        } else {
-            loc_len as usize
-        };
-        read_guest_bytes(&mut env, loc_ptr, len).map(|b| String::from_utf8_lossy(&b).to_string())
-    } else {
-        None
-    };
-    let msg = if msg_ptr != 0 {
-        let len = if msg_len == 0xFFFFFFFFu32 {
-            read_guest_c_string(&mut env, msg_ptr)
-                .map(|v| v.len())
-                .unwrap_or(0)
-        } else {
-            msg_len as usize
-        };
-        read_guest_bytes(&mut env, msg_ptr, len).map(|b| String::from_utf8_lossy(&b).to_string())
-    } else {
-        None
-    };
-    eprintln!(
-        "FATAL ERROR: location={}, message={}",
-        loc.as_deref().unwrap_or("(null)"),
-        msg.as_deref().unwrap_or("(null)")
-    );
-    std::process::abort();
+) -> Result<i32, RuntimeError> {
+    let location = fatal_error_text(&mut env, loc_ptr, loc_len);
+    let message = fatal_error_text(&mut env, msg_ptr, msg_len);
+    Err(GuestFatalError::raise(&location, &message))
 }
 
 // --- Constructor ---

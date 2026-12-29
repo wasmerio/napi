@@ -9,7 +9,7 @@
 
 #![allow(dead_code)]
 
-use std::sync::mpsc::Sender;
+use std::{process::Command, sync::mpsc::Sender};
 
 use wasmer_engine::{
     AsStoreMut, Engine, Function, Imports, Instance, Memory, MemoryType, Module, RuntimeError,
@@ -48,6 +48,29 @@ pub const NAPI_INVALID_ARG: i32 = 1;
 pub const NAPI_PENDING_EXCEPTION: i32 = 10;
 /// The `data` argument passed by the guest's `interrupt` export.
 pub const INTERRUPT_DATA: i32 = 777;
+
+/// Runs `guests` in a child process, as the test `test` of this binary, and
+/// returns what it wrote to its standard error. `None` in the child. For tests
+/// whose failure ends the process.
+pub fn in_child(test: &str, guests: impl FnOnce()) -> Option<String> {
+    const CHILD: &str = "NAPI_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        guests();
+        return None;
+    }
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .expect("the child process starts");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        output.status.success(),
+        "the host process ended with {}: {stderr}",
+        output.status
+    );
+    Some(stderr)
+}
 
 /// Where [`Guest::eval`] and friends place script text in guest memory.
 const SOURCE_PTR: u32 = 4096;

@@ -9,7 +9,7 @@ use std::{
 use wasmer_engine::sys::vm::TrapCode;
 use wasmer_engine::{AsyncEnv, FunctionEnv, FunctionEnvMut, RuntimeError, Value};
 
-use super::callback_cache::CachedGuestCallback;
+use super::{GuestFatalError, callback_cache::CachedGuestCallback};
 use crate::{
     NapiEnv,
     ffi_guard::{guarded, report_panic},
@@ -43,7 +43,11 @@ thread_local! {
 /// reports it and JavaScript goes on. Every other error is the host ending
 /// the guest: its WASIX process exited, its thread was interrupted, the host
 /// aborted it. Those carry no trap code, except the interrupt.
+/// `napi_fatal_error` ends its guest as well, with the trap code of an abort.
 fn unwinds_guest(err: &RuntimeError) -> bool {
+    if err.is::<GuestFatalError>() {
+        return true;
+    }
     if err.is_exception() {
         return false;
     }
