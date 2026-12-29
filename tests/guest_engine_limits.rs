@@ -1,0 +1,61 @@
+//! What a guest asks of V8 past the engine's own limits, for which V8 ends the
+//! process, is an error or has a defined result: the process and its other
+//! guests go on.
+//!
+//! A host that ends would take the test binary with it, so each test runs its
+//! guests in a child process.
+
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::sync::mpsc;
+
+use wasmer_napi::NapiCtx;
+
+mod wat_guest;
+use wat_guest::{Guest, in_child};
+
+/// Runs `check` on a guest without a memory budget and on one with, each next
+/// to a guest that must work afterwards.
+fn with_guests(check: impl Fn(&mut Guest)) {
+    let (engine, module) = wat_guest::compile();
+    let budgeted = NapiCtx::builder().total_memory_bytes(256 << 20).build();
+    for ctx in [NapiCtx::default(), budgeted] {
+        let (signal, _signals) = mpsc::channel();
+        let mut neighbour = Guest::new(&NapiCtx::default(), &engine, &module, signal.clone());
+        neighbour.create();
+        let mut guest = Guest::new(&ctx, &engine, &module, signal);
+        guest.create();
+        check(&mut guest);
+        assert_eq!(guest.number("6 * 7"), 42);
+        assert_eq!(guest.release(), 0);
+        assert_eq!(neighbour.number("6 * 7"), 42);
+        assert_eq!(neighbour.release(), 0);
+    }
+}
+
+#[test]
+fn an_array_can_have_any_length() {
+    in_child("an_array_can_have_any_length", || {
+        with_guests(|guest| {
+            for length in [
+                0,
+                1,
+                100_000,
+                // Past what V8 allocates up front, and past its largest store.
+                (32 << 20) + 1,
+                (128 << 20) + 1,
+                i32::MAX as u32,
+                i32::MAX as u32 + 1,
+                u32::MAX,
+            ] {
+                assert_eq!(guest.array(length), 0, "length {length}");
+                assert_eq!(guest.install(), 0);
+                let script = format!("Number(Array.isArray(shared) && shared.length === {length})");
+                assert_eq!(guest.number(&script), 1, "length {length}");
+            }
+            // The last one is an array like any other.
+            let script = "shared[4294967294] = 7; shared[5] = 1; shared.at(-1) + shared.indexOf(1)";
+            assert_eq!(guest.number(script), 12);
+        });
+    });
+}

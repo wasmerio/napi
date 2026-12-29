@@ -634,6 +634,13 @@ inline bool TerminatedOrTerminating(napi_env env) {
           env->isolate->IsExecutionTerminating());
 }
 
+// The longest JavaScript array.
+constexpr size_t kMaxArrayLength = 0xffffffff;
+// The longest array V8 allocates the elements of up front for `new Array(n)`;
+// a longer one is sparse. v8::Array::New allocates them for any length, and
+// ends the process when they don't fit V8's largest store.
+constexpr size_t kMaxPreallocatedArrayLength = 32 * 1024 * 1024;
+
 inline napi_status InvalidArg(napi_env env) {
   if (CheckEnv(env)) {
     return napi_v8_set_last_error(env, napi_invalid_arg, "Invalid argument");
@@ -1655,7 +1662,22 @@ napi_status NAPI_CDECL napi_create_array_with_length(napi_env env,
                                                      size_t length,
                                                      napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
-  *result = napi_v8_wrap_value(env, v8::Array::New(env->isolate, length));
+  if (length > kMaxArrayLength) return InvalidArg(env);
+  if (length <= kMaxPreallocatedArrayLength) {
+    *result = napi_v8_wrap_value(env, v8::Array::New(env->isolate, static_cast<int>(length)));
+    return napi_v8_clear_last_error(env);
+  }
+  // Setting the length makes the array sparse.
+  NAPI_V8_RETURN_IF_TERMINATING(env);
+  v8::TryCatch tc(env->isolate);
+  v8::Local<v8::Array> array = v8::Array::New(env->isolate);
+  if (!array
+           ->Set(env->context(), v8::String::NewFromUtf8Literal(env->isolate, "length"),
+                 v8::Number::New(env->isolate, static_cast<double>(length)))
+           .FromMaybe(false)) {
+    return ReturnPendingIfCaught(env, tc, "Exception while setting the array length");
+  }
+  *result = napi_v8_wrap_value(env, array);
   return napi_v8_clear_last_error(env);
 }
 

@@ -314,6 +314,9 @@ const WAT: &str = r#"(module
     (if (call $get_global (global.get $env) (i32.const 48)) (then unreachable))
     (call $set_named_property (global.get $env) (i32.load (i32.const 48))
       (i32.const 304) (i32.load (i32.const 40))))
+  ;; The array goes where a taken value does, for `install`.
+  (func (export "array") (param $length i32) (result i32)
+    (call $array (global.get $env) (local.get $length) (i32.const 40)))
   (func (export "drop") (param $token i32) (call $message_drop (local.get $token)))
 
   (func (export "undefined_in") (param $env i32) (result i32)
@@ -665,6 +668,12 @@ impl Guest {
     /// Stores the last taken or cloned value as `globalThis.shared`.
     pub fn install(&mut self) -> i32 {
         self.call0("install")
+    }
+
+    /// `napi_create_array_with_length`; returns its status. The array takes
+    /// the place of a taken value.
+    pub fn array(&mut self, length: u32) -> i32 {
+        self.call1("array", length as i32)
     }
 
     pub fn install_serdes(&mut self) -> i32 {
