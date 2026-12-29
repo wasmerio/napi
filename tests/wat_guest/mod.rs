@@ -105,6 +105,8 @@ const WAT: &str = r#"(module
     (func $clone (param i32 i32 i32 i32) (result i32)))
   (import "napi" "napi_create_array_with_length"
     (func $array (param i32 i32 i32) (result i32)))
+  (import "napi" "napi_adjust_external_memory"
+    (func $adjust_external_memory (param i32 i64 i32) (result i32)))
   (import "napi" "napi_set_element" (func $set_element (param i32 i32 i32 i32) (result i32)))
   (import "napi_extension_wasmer_v0" "unofficial_napi_message_create"
     (func $message_create (param i32 i32 i32) (result i32)))
@@ -317,6 +319,14 @@ const WAT: &str = r#"(module
   ;; The array goes where a taken value does, for `install`.
   (func (export "array") (param $length i32) (result i32)
     (call $array (global.get $env) (local.get $length) (i32.const 40)))
+  ;; The total, or the negated status.
+  (func (export "adjust_external_memory") (param $change i64) (result i64)
+    (local $status i32)
+    (local.set $status
+      (call $adjust_external_memory (global.get $env) (local.get $change) (i32.const 320)))
+    (if (local.get $status)
+      (then (return (i64.sub (i64.const 0) (i64.extend_i32_u (local.get $status))))))
+    (i64.load (i32.const 320)))
   (func (export "drop") (param $token i32) (call $message_drop (local.get $token)))
 
   (func (export "undefined_in") (param $env i32) (result i32)
@@ -674,6 +684,19 @@ impl Guest {
     /// the place of a taken value.
     pub fn array(&mut self, length: u32) -> i32 {
         self.call1("array", length as i32)
+    }
+
+    /// `napi_adjust_external_memory`; returns the new total, or the status.
+    pub fn adjust_external_memory(&mut self, change: i64) -> Result<i64, i32> {
+        let total = self
+            .function::<i64, i64>("adjust_external_memory")
+            .call(&mut self.store, change)
+            .unwrap_or_else(|err| panic!("guest call adjust_external_memory trapped: {err}"));
+        if total < 0 {
+            Err(-total as i32)
+        } else {
+            Ok(total)
+        }
     }
 
     pub fn install_serdes(&mut self) -> i32 {

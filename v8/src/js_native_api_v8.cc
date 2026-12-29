@@ -3905,6 +3905,18 @@ napi_status NAPI_CDECL napi_adjust_external_memory(
     node_api_basic_env basic_env, int64_t change_in_bytes, int64_t* adjusted_value) {
   napi_env env = const_cast<napi_env>(basic_env);
   if (!CheckEnv(env) || adjusted_value == nullptr) return napi_invalid_arg;
+  // V8 ends the process for a change outside these bounds, and when its total,
+  // which also covers memory of its own, drops below zero.
+  constexpr int64_t kChangeLimit = int64_t{1} << 35;
+  constexpr int64_t kDeclaredLimit = int64_t{1} << 62;
+  int64_t& declared = env->agent->declared_external_memory;
+  if (change_in_bytes < -kChangeLimit || change_in_bytes >= kChangeLimit ||
+      change_in_bytes > kDeclaredLimit - declared) {
+    return InvalidArg(env);
+  }
+  // No more can be taken back than was declared.
+  change_in_bytes = std::max(change_in_bytes, -declared);
+  declared += change_in_bytes;
   *adjusted_value = env->isolate->AdjustAmountOfExternalAllocatedMemory(change_in_bytes);
   return napi_ok;
 }

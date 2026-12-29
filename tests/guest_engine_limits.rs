@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use wasmer_napi::NapiCtx;
 
 mod wat_guest;
-use wat_guest::{Guest, in_child};
+use wat_guest::{Guest, NAPI_INVALID_ARG, in_child};
 
 /// Runs `check` on a guest without a memory budget and on one with, each next
 /// to a guest that must work afterwards.
@@ -58,4 +58,47 @@ fn an_array_can_have_any_length() {
             assert_eq!(guest.number(script), 12);
         });
     });
+}
+
+#[test]
+fn an_external_memory_change_out_of_range_is_refused() {
+    in_child("an_external_memory_change_out_of_range_is_refused", || {
+        with_guests(|guest| {
+            let before = guest.adjust_external_memory(0);
+            for change in [i64::MIN, -(1 << 40), 1 << 35, 1 << 40, i64::MAX] {
+                assert_eq!(
+                    guest.adjust_external_memory(change),
+                    Err(NAPI_INVALID_ARG),
+                    "change {change}"
+                );
+            }
+            assert_eq!(guest.adjust_external_memory(0), before);
+        });
+    });
+}
+
+#[test]
+fn a_guest_takes_back_only_the_external_memory_it_declared() {
+    in_child(
+        "a_guest_takes_back_only_the_external_memory_it_declared",
+        || {
+            with_guests(|guest| {
+                // V8 counts the bytes of this buffer in the same total.
+                assert_eq!(guest.number("var buffer = new ArrayBuffer(1 << 20); 1"), 1);
+                let own = guest.adjust_external_memory(0).unwrap();
+                assert!(own >= 1 << 20, "V8 counts {own} bytes");
+
+                assert_eq!(guest.adjust_external_memory(-1), Ok(own));
+                assert_eq!(guest.adjust_external_memory(-(1 << 20)), Ok(own));
+                assert_eq!(guest.adjust_external_memory(1000), Ok(own + 1000));
+                assert_eq!(guest.adjust_external_memory(-400), Ok(own + 600));
+                assert_eq!(guest.adjust_external_memory(-(1 << 30)), Ok(own));
+
+                // V8 takes the buffer's bytes back itself.
+                assert_eq!(guest.number("buffer = undefined; 1"), 1);
+                assert_eq!(guest.collect(), 0);
+                assert!(guest.adjust_external_memory(0).unwrap() < own);
+            });
+        },
+    );
 }

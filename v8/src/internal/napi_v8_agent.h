@@ -143,6 +143,9 @@ struct napi_agent__ {
   // isolate (NapiHostMemory), or null when nothing is charged.
   std::shared_ptr<NapiHostMemory> host_memory;
 
+  // What napi_adjust_external_memory was told the isolate's envs hold.
+  int64_t declared_external_memory = 0;
+
   // The embedder budgets or manages the isolate's application, which shares
   // the process with others: tools that make the host write files, start
   // threads or hold unaccounted memory are refused, and the engine does not
