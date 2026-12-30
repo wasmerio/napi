@@ -6,8 +6,7 @@ They come from the public headers, as clang compiles them for wasm32. The
 `import` and `export` lines of the file come from the functions the host
 registers: see `facts` in src/guest/imports.rs. The headers must declare the
 functions with a type the host accepts. The Wasmer repository checks the
-file against its record of the stable ABI, and documents the format in
-docs/workflows/abi-changes.md.
+file against its record of the stable ABI.
 """
 
 import argparse
