@@ -3741,12 +3741,17 @@ napi_status NAPI_CDECL unofficial_napi_get_own_non_index_properties(
   v8::Local<v8::Value> raw = napi_v8_unwrap_value(value);
   if (raw.IsEmpty() || !raw->IsObject()) return napi_object_expected;
 
+  // The bits of napi_key_filter are V8's. V8 has another one, for the private names only.
+  constexpr uint32_t kKeyFilterBits = v8::ONLY_WRITABLE | v8::ONLY_ENUMERABLE |
+                                      v8::ONLY_CONFIGURABLE | v8::SKIP_STRINGS |
+                                      v8::SKIP_SYMBOLS;
+
   v8::TryCatch try_catch(env->isolate);
   v8::Local<v8::Array> properties;
   if (!raw.As<v8::Object>()
            ->GetPropertyNames(env->context(),
                               v8::KeyCollectionMode::kOwnOnly,
-                              static_cast<v8::PropertyFilter>(filter_bits),
+                              static_cast<v8::PropertyFilter>(filter_bits & kKeyFilterBits),
                               v8::IndexFilter::kSkipIndices)
            .ToLocal(&properties)) {
     if (try_catch.HasTerminated()) return napi_v8_fail_terminating(env);
