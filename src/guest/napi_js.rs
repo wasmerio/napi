@@ -29,7 +29,7 @@ use crate::{
     snapi::*,
 };
 
-use super::{BridgeName, GuestFatalError, abi, compat, fatal_error_text, util::*};
+use super::{BridgeName, abi, compat, guest_napi_fatal_error, util::*};
 use crate::snapi_js::{
     host_js_get_named_property, host_js_has_named_property, host_js_put_primitive,
     host_js_set_named_property, host_js_value,
@@ -5720,18 +5720,6 @@ fn guest_napi_get_version(mut env: FunctionEnvMut<NapiEnv>, _e: u32, rp: u32) ->
     0
 }
 
-fn guest_napi_fatal_error(
-    mut env: FunctionEnvMut<NapiEnv>,
-    loc_ptr: u32,
-    loc_len: u32,
-    msg_ptr: u32,
-    msg_len: u32,
-) -> Result<i32, RuntimeError> {
-    let location = fatal_error_text(&mut env, loc_ptr, loc_len);
-    let message = fatal_error_text(&mut env, msg_ptr, msg_len);
-    Err(GuestFatalError::raise(&location, &message))
-}
-
 // --- Constructor ---
 
 fn guest_napi_new_instance(
@@ -6032,7 +6020,7 @@ pub fn register_napi_imports(
         "napi_new_instance" => Function::new_typed_with_env(store, fe, guest_napi_new_instance),
         "napi_define_properties" => Function::new_typed_with_env(store, fe, guest_napi_define_properties),
         "napi_define_class" => Function::new_typed_with_env(store, fe, guest_napi_define_class),
-        "napi_fatal_error" => Function::new_typed_with_env(store, fe, guest_napi_fatal_error),
+        "napi_fatal_error" => Function::new_typed_with_env(store, fe, guest_napi_fatal_error::<i32>),
         "napi_get_last_error_info" => Function::new_typed_with_env(store, fe, guest_napi_get_last_error_info),
         "napi_get_version" => Function::new_typed_with_env(store, fe, guest_napi_get_version),
         "napi_add_env_cleanup_hook" => Function::new_typed_with_env(store, fe, guest_napi_add_env_cleanup_hook),

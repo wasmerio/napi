@@ -95,6 +95,7 @@ EXTERN_C_START
 NAPI_EXTERN void NAPI_CDECL
 napi_module_register(napi_module* mod);
 
+// A WASIX host also accepts an import of this function with an i32 result.
 NAPI_EXTERN NAPI_NO_RETURN void NAPI_CDECL
 napi_fatal_error(const char* location,
                  size_t location_len,

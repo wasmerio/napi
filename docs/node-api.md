@@ -142,9 +142,8 @@ has a row for each other input.
   the env. Do not free or change them. They are valid until the next N-API
   call on that env. Hosts return `napi_ok` today without setting `*result`, so
   set it to NULL first and expect it to stay NULL.
-- **`napi_fatal_error`** never returns to the guest. Its import type is
-  `(i32, i32, i32, i32) -> i32`. The `void` form that `node_api.h` declares
-  does not link today; a host may accept it as well later.
+- **`napi_fatal_error`** never returns to the guest. A guest may import it
+  without a result, as `node_api.h` declares it, or with an `i32` result.
 - **Callbacks a host may not run.** These calls return `napi_ok` whether or
   not the host will ever run the callback. A host that does not run it today
   may do so later. Pass a function of the right type and do not rely on it

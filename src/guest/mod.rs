@@ -136,7 +136,7 @@ impl GuestFatalError {
     /// Prints the guest's `location` and `message`, and returns the error its
     /// import ends the guest with. It has the trap code of `unreachable`,
     /// which is what an abort compiles to, so a runtime reports it as one.
-    pub(crate) fn raise(location: &str, message: &str) -> RuntimeError {
+    fn raise(location: &str, message: &str) -> RuntimeError {
         use std::io::Write;
 
         // Not `eprintln!`, which panics when standard error is gone.
@@ -156,9 +156,23 @@ impl GuestFatalError {
     }
 }
 
+/// `napi_fatal_error`. It never returns, so `R` is only its import type: `()`,
+/// as `node_api.h` declares it, or `i32`, as published guests may have it.
+pub(crate) fn guest_napi_fatal_error<R>(
+    mut env: FunctionEnvMut<NapiEnv>,
+    loc_ptr: u32,
+    loc_len: u32,
+    msg_ptr: u32,
+    msg_len: u32,
+) -> Result<R, RuntimeError> {
+    let location = fatal_error_text(&mut env, loc_ptr, loc_len);
+    let message = fatal_error_text(&mut env, msg_ptr, msg_len);
+    Err(GuestFatalError::raise(&location, &message))
+}
+
 /// The guest's string at `ptr`, an argument of `napi_fatal_error`, as far as
 /// it is printed.
-pub(crate) fn fatal_error_text(env: &mut FunctionEnvMut<NapiEnv>, ptr: u32, len: u32) -> String {
+fn fatal_error_text(env: &mut FunctionEnvMut<NapiEnv>, ptr: u32, len: u32) -> String {
     if ptr == 0 {
         return "(null)".to_string();
     }

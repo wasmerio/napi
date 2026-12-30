@@ -6,13 +6,14 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use wasmer_engine::{
-    Extern, ExternType, FunctionEnv, Imports, Instance, Module, StoreMut, Table, Value,
+    Extern, ExternType, Function, FunctionEnv, Imports, Instance, Module, StoreMut, Table, Value,
 };
 
 use crate::{
     NAPI_EXTENSION_WASMER_MODULE_NAME, NAPI_EXTENSION_WASMER_MODULE_PREFIX, NAPI_MODULE_NAME,
     NapiEnv, NapiVersion, NapiWasmerExtensionVersion,
     budget::{NapiMemoryAccountant, ResourceBudget},
+    guest::guest_napi_fatal_error,
     guest::imports::{is_known_env_import, is_known_extension_import},
     guest::napi::{is_known_napi_import, register_env_imports, register_napi_imports},
 };
@@ -439,6 +440,9 @@ struct NapiSessionInner {
     ctx: Arc<NapiCtxInner>,
     imported_memory_type: Option<wasmer_engine::MemoryType>,
     imported_table_type: Option<wasmer_engine::TableType>,
+    /// The module imports `napi_fatal_error` without the result that `register_napi_imports`
+    /// gives it.
+    void_fatal_error: bool,
     func_env: Mutex<Option<FunctionEnv<NapiEnv>>>,
 }
 
@@ -736,11 +740,18 @@ impl NapiCtx {
             None
         });
 
+        let void_fatal_error = module.imports().any(|import| {
+            import.module() == NAPI_MODULE_NAME
+                && import.name() == "napi_fatal_error"
+                && matches!(import.ty(), ExternType::Function(ty) if ty.results().is_empty())
+        });
+
         Ok(NapiSession {
             inner: Arc::new(NapiSessionInner {
                 ctx: Arc::clone(&self.inner),
                 imported_memory_type,
                 imported_table_type,
+                void_fatal_error,
                 func_env: Mutex::new(None),
             }),
         })
@@ -884,6 +895,11 @@ impl NapiSession {
             *guard = Some(func_env.clone());
         }
         register_napi_imports(store, &func_env, import_object);
+        if self.inner.void_fatal_error {
+            let function =
+                Function::new_typed_with_env(store, &func_env, guest_napi_fatal_error::<()>);
+            import_object.define(NAPI_MODULE_NAME, "napi_fatal_error", function);
+        }
 
         if let Some(memory_type) = self.inner.imported_memory_type {
             let memory = if let Some(existing) = import_object.get_export("env", "memory") {

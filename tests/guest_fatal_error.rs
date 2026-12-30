@@ -39,7 +39,6 @@ const WAT: &str = r#"(module
     (func $set_named_property (param i32 i32 i32 i32) (result i32)))
   (import "napi" "napi_create_function"
     (func $create_function (param i32 i32 i32 i32 i32 i32) (result i32)))
-  ;; The signature published guests import it with.
   (import "napi" "napi_fatal_error"
     (func $fatal_error (param i32 i32 i32 i32) (result i32)))
 
@@ -109,6 +108,26 @@ const WAT: &str = r#"(module
     (i32.const 0))
   (elem (i32.const 1) $fail $reenter)
 )"#;
+
+/// The WAT of `guest` for each type it may import `napi_fatal_error` with: with
+/// the result that published guests have, and without one, as `node_api.h`
+/// declares it.
+fn import_types(guest: &str) -> [String; 2] {
+    const IMPORT: &str = "(func $fatal_error (param i32 i32 i32 i32) (result i32))";
+    assert_eq!(guest.matches(IMPORT).count(), 1);
+    // The guest's own code goes on with the `i32` it expects.
+    let void = guest
+        .replace(IMPORT, "(func $fatal_error_void (param i32 i32 i32 i32))")
+        .replace(
+            "(memory (export",
+            "(func $fatal_error (param i32 i32 i32 i32) (result i32)
+               (call $fatal_error_void
+                 (local.get 0) (local.get 1) (local.get 2) (local.get 3))
+               (i32.const 0))
+             (memory (export",
+        );
+    [guest.to_owned(), void]
+}
 
 struct Guest {
     store: Store,
@@ -208,43 +227,45 @@ impl Guest {
     }
 }
 
-fn setup() -> (NapiCtx, Engine, Module) {
-    let store = Store::default();
-    let module = Module::new(&store, wat::parse_str(WAT).unwrap()).unwrap();
-    (NapiCtx::default(), store.engine().clone(), module)
+/// A guest for each of the [`import_types`].
+fn setup() -> [(NapiCtx, Engine, Module); 2] {
+    import_types(WAT).map(|wat| {
+        let store = Store::default();
+        let module = Module::new(&store, wat::parse_str(wat).unwrap()).unwrap();
+        (NapiCtx::default(), store.engine().clone(), module)
+    })
 }
 
 #[test]
 fn a_fatal_error_ends_only_its_guest() {
     let stderr = in_child("a_fatal_error_ends_only_its_guest", || {
-        let (ctx, engine, module) = setup();
-        // A guest that lives through the fatal error of another one.
-        let (created, wait_created) = mpsc::channel();
-        let (ended, wait_ended) = mpsc::channel::<()>();
-        let neighbour = {
-            let (ctx, engine, module) = (ctx.clone(), engine.clone(), module.clone());
-            thread::spawn(move || {
-                let guest = Guest::new(&ctx, &engine, &module);
-                created.send(()).unwrap();
-                wait_ended.recv().unwrap();
-                guest.assert_works();
-            })
-        };
-        wait_created.recv().unwrap();
+        for (ctx, engine, module) in setup() {
+            // A guest that lives through the fatal error of another one.
+            let (created, wait_created) = mpsc::channel();
+            let (ended, wait_ended) = mpsc::channel::<()>();
+            let neighbour = {
+                let (ctx, engine, module) = (ctx.clone(), engine.clone(), module.clone());
+                thread::spawn(move || {
+                    let guest = Guest::new(&ctx, &engine, &module);
+                    created.send(()).unwrap();
+                    wait_ended.recv().unwrap();
+                    guest.assert_works();
+                })
+            };
+            wait_created.recv().unwrap();
 
-        let mut guest = Guest::new(&ctx, &engine, &module);
-        let error = guest.fatal_error((124, NAPI_AUTO_LENGTH), (140, 6));
-        guest.assert_ended(&error);
-        ended.send(()).unwrap();
-        neighbour.join().unwrap();
-        // And one that comes after it, on its thread.
-        Guest::new(&ctx, &engine, &module).assert_works();
+            let mut guest = Guest::new(&ctx, &engine, &module);
+            let error = guest.fatal_error((124, NAPI_AUTO_LENGTH), (140, 6));
+            guest.assert_ended(&error);
+            ended.send(()).unwrap();
+            neighbour.join().unwrap();
+            // And one that comes after it, on its thread.
+            Guest::new(&ctx, &engine, &module).assert_works();
+        }
     });
     if let Some(stderr) = stderr {
-        assert!(
-            stderr.contains("FATAL ERROR: location=addon.c:7, message=out of\n"),
-            "{stderr}"
-        );
+        let line = "FATAL ERROR: location=addon.c:7, message=out of\n";
+        assert_eq!(stderr.matches(line).count(), 2, "{stderr}");
     }
 }
 
@@ -253,30 +274,29 @@ fn a_fatal_error_in_a_nested_callback_ends_the_whole_guest() {
     let stderr = in_child(
         "a_fatal_error_in_a_nested_callback_ends_the_whole_guest",
         || {
-            let (ctx, engine, module) = setup();
-            let mut guest = Guest::new(&ctx, &engine, &module);
-            // Guest, JavaScript, guest, JavaScript, guest: no guest frame goes
-            // on, whatever the JavaScript between them catches.
-            let error = guest
-                .eval("try { reenter(); } catch {} finally { 0 }")
-                .expect_err("the guest went on after the fatal error");
-            guest.assert_ended(&error);
-            // The thread's next guest gets no error left from this one.
-            Guest::new(&ctx, &engine, &module).assert_works();
+            for (ctx, engine, module) in setup() {
+                let mut guest = Guest::new(&ctx, &engine, &module);
+                // Guest, JavaScript, guest, JavaScript, guest: no guest frame goes
+                // on, whatever the JavaScript between them catches.
+                let error = guest
+                    .eval("try { reenter(); } catch {} finally { 0 }")
+                    .expect_err("the guest went on after the fatal error");
+                guest.assert_ended(&error);
+                // The thread's next guest gets no error left from this one.
+                Guest::new(&ctx, &engine, &module).assert_works();
+            }
         },
     );
     if let Some(stderr) = stderr {
-        assert!(
-            stderr.contains("FATAL ERROR: location=addon.c:7, message=out of luck\n"),
-            "{stderr}"
-        );
+        let line = "FATAL ERROR: location=addon.c:7, message=out of luck\n";
+        assert_eq!(stderr.matches(line).count(), 2, "{stderr}");
     }
 }
 
 #[test]
 fn a_fatal_error_with_bad_text_ends_only_its_guest() {
     let stderr = in_child("a_fatal_error_with_bad_text_ends_only_its_guest", || {
-        let (ctx, engine, module) = setup();
+        let [(ctx, engine, module), _] = setup();
         type Text = (i32, i32);
         let cases: [fn(i32) -> (Text, Text); 4] = [
             // Null, whatever the length.
@@ -429,9 +449,11 @@ fn a_fatal_error_ends_its_wasix_process_with_a_status() {
             ("fails", FAILS),
             ("fails-in-a-callback", FAILS_IN_A_CALLBACK),
         ] {
-            let output = start(name, wat, Stdio::Null).await.wait().await;
-            let output = output.expect("the guest ran");
-            assert_eq!(output.status.code(), ABORTED, "{name}: {output:?}");
+            for wat in import_types(wat) {
+                let output = start(name, &wat, Stdio::Null).await.wait().await;
+                let output = output.expect("the guest ran");
+                assert_eq!(output.status.code(), ABORTED, "{name}: {output:?}\n{wat}");
+            }
         }
         assert!(neighbour.try_wait().unwrap().is_none(), "the guest reads");
         drop(neighbour.take_stdin());

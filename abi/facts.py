@@ -3,7 +3,8 @@
 
 They come from the public headers, as clang compiles them for wasm32. The
 `import` and `export` lines of the file come from the functions the host
-registers: see `facts` in src/guest/imports.rs. The Wasmer repository checks the
+registers: see `facts` in src/guest/imports.rs. The headers must declare the
+functions with a type the host accepts. The Wasmer repository checks the
 file against its record of the stable ABI, and documents the format in
 docs/workflows/abi-changes.md.
 """
@@ -106,6 +107,7 @@ class Headers:
     def __init__(self):
         ast = clang(SOURCE, "-fsyntax-only", "-Xclang", "-ast-dump=json")
         self.records, self.typedefs, self.constants = {}, {}, []
+        self.functions = set()
         for node in json.loads(ast)["inner"]:
             kind = node["kind"]
             if kind == "RecordDecl" and node.get("completeDefinition"):
@@ -115,6 +117,8 @@ class Headers:
                 self.constants += names
             elif kind == "TypedefDecl":
                 self.typedefs[node["name"]] = node
+            elif kind == "FunctionDecl" and node.get("storageClass") != "static":
+                self.functions.add(node["name"])
 
     def declaration(self, node):
         """The record or enum a typedef names, or None."""
@@ -200,8 +204,40 @@ def evaluate(expressions):
     return [int(values[str(i)]) for i in range(len(expressions))]
 
 
-def header_facts():
-    headers = Headers()
+def signatures(functions):
+    """The core wasm types of C functions, by the name each is declared as."""
+    names = ", ".join(f"(void*){name}" for name in functions)
+    declared = "".join(f"{line};\n" for line in functions.values() if line)
+    ir = clang(
+        f"{SOURCE}{declared}void* const functions[] = {{{names}}};",
+        "-S",
+        "-emit-llvm",
+        "-o",
+        "-",
+    )
+    wasm = {"void": "", "float": "f32", "double": "f64", "i64": "i64"}
+    types = {}
+    for result, name, params in re.findall(
+        r"^declare (.*?) @(\w+)\((.*?)\)(?: |$)", ir, re.M
+    ):
+        # Attributes come after a parameter's type, and before the result's.
+        params = [param.split()[0] for param in params.split(", ") if param]
+        params = " ".join(wasm.get(param, "i32") for param in params)
+        types[name] = f"({params}) -> ({wasm.get(result.split()[-1], 'i32')})"
+    return types
+
+
+def check_imports(headers, registered):
+    """Fails if the host refuses a function as the headers declare it."""
+    imports = [line.split(" ", 3) for line in registered if line.startswith("import ")]
+    imports = {name: types for _, _, name, types in imports}
+    declared = signatures({name: "" for name in headers.functions & imports.keys()})
+    for name, ty in sorted(declared.items()):
+        if ty not in imports[name].split(" or "):
+            sys.exit(f"{name}: the headers declare {ty}, the host has {imports[name]}")
+
+
+def header_facts(headers):
     # `..._VERSION` is the newest version a header knows, so it changes.
     names = [n for n in headers.constants if not n.endswith("_VERSION")]
     names = [n for n in names if n not in MOVING] + macros()
@@ -237,7 +273,9 @@ def main():
     args = parser.parse_args()
     current = FACTS.read_text().splitlines() if FACTS.exists() else []
     registered = [line for line in current if line.startswith(("import ", "export "))]
-    lines = sorted(registered + header_facts())
+    headers = Headers()
+    check_imports(headers, registered)
+    lines = sorted(registered + header_facts(headers))
     if args.check:
         if lines != current:
             sys.exit("abi/napi.txt is stale: run abi/facts.py")

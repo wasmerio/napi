@@ -130,6 +130,8 @@ pub(crate) const GUEST_MALLOC: [&str; 2] = ["unofficial_napi_guest_malloc", "mal
 /// `abi/napi.txt` lists the guest ABI. The rest of it comes from `abi/facts.py`.
 #[cfg(test)]
 mod facts {
+    use std::collections::BTreeMap;
+
     use super::GUEST_MALLOC;
     use crate::NapiCtx;
     use wasmer_engine::{AsStoreMut, Extern, FunctionType, Module, Store, Type};
@@ -147,28 +149,43 @@ mod facts {
         format!("({}) -> ({})", list(ty.params()), list(ty.results()))
     }
 
-    /// What this backend registers, and the exports it uses.
-    fn registered() -> Vec<String> {
+    /// The types this backend registers functions with for a module that imports `function`.
+    fn imports(function: &str) -> BTreeMap<(String, String), String> {
         let mut store = Store::default();
-        let wasm = wat::parse_str(
-            r#"(module
-                (import "napi" "napi_get_undefined" (func (param i32 i32) (result i32)))
-                (memory (export "memory") 1))"#,
-        )
+        let wasm = wat::parse_str(format!(
+            r#"(module (import "napi" {function}) (memory (export "memory") 1))"#
+        ))
         .unwrap();
         let module = Module::new(&store, wasm).unwrap();
         let (imports, _state) = NapiCtx::default()
             .runtime_hooks()
             .additional_imports(&module, &mut store.as_store_mut())
             .unwrap();
-        let mut facts: Vec<_> = imports
+        imports
             .iter()
             .map(|(module, name, import)| {
                 let Extern::Function(function) = import else {
                     panic!("{module}.{name} is not a function");
                 };
                 let signature = signature(&function.ty(&store));
-                format!("import {module} {name} {signature}")
+                ((module.to_owned(), name.to_owned()), signature)
+            })
+            .collect()
+    }
+
+    /// What this backend registers, and the exports it uses.
+    fn registered() -> Vec<String> {
+        // The one function with two types, by the module that imports it.
+        let void = imports(r#""napi_fatal_error" (func (param i32 i32 i32 i32))"#);
+        let status = imports(r#""napi_fatal_error" (func (param i32 i32 i32 i32) (result i32))"#);
+        assert_eq!(void.len(), status.len());
+        let mut facts: Vec<_> = void
+            .iter()
+            .map(|(import, signature)| {
+                let (module, name) = import;
+                let other = Some(&status[import]).filter(|other| *other != signature);
+                let other = other.map_or(String::new(), |other| format!(" or {other}"));
+                format!("import {module} {name} {signature}{other}")
             })
             .collect();
         facts.push("export __indirect_function_table table funcref for callback".to_owned());
