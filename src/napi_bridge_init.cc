@@ -943,10 +943,19 @@ void LeaveIdleResidentIsolate() {
 [[maybe_unused]] const bool g_isolate_entry_hook_installed =
     (NapiV8SetIsolateEntryHook(&LeaveIdleResidentIsolate), true);
 
+// What a bridge call does once the host has stopped its env for good
+// (NapiV8StopExecution). V8 then has only the memory it was left to unwind
+// with, and ends the process when an allocation, a string it flattens
+// included, does not fit. So a call is refused unless it says that it
+// allocates nothing in V8's heap, or only what napi_v8_refuses_value bounds.
+enum class AfterStop { kRefuse, kAllow };
+
 class BridgeEnvScope {
  public:
-  explicit BridgeEnvScope(SnapiEnvState* state) : state_(LookupEnvState(state)) {
+  explicit BridgeEnvScope(SnapiEnvState* state, AfterStop after_stop = AfterStop::kRefuse)
+      : state_(LookupEnvState(state)) {
     if (state_ == nullptr) return;
+    refused_ = after_stop == AfterStop::kRefuse && napi_v8_stopped(state_->env);
     ++t_bridge_depth;
     // A WASIX thread can predate the platform's JIT key.
     EdgeV8AllowJitKeyReads();
@@ -978,10 +987,17 @@ class BridgeEnvScope {
   BridgeEnvScope(const BridgeEnvScope&) = delete;
   BridgeEnvScope& operator=(const BridgeEnvScope&) = delete;
 
-  SnapiEnvState* get() const { return state_; }
+  // Null for an env that is not live, and for a refused call.
+  SnapiEnvState* get() const { return refused_ ? nullptr : state_; }
+
+  // What a call returns that has no env, or was given a null argument.
+  napi_status status() const {
+    return refused_ ? napi_v8_fail_terminating(state_->env) : napi_invalid_arg;
+  }
 
  private:
   SnapiEnvState* state_;
+  bool refused_ = false;
   std::optional<AgentLaneScope> lane_scope_;
   std::optional<v8::Isolate::Scope> isolate_scope_;
 };
@@ -1164,9 +1180,9 @@ extern "C" void snapi_bridge_set_foreground_task_waker(void (*waker)()) {
 // ============================================================
 
 extern "C" int snapi_bridge_get_undefined(SnapiEnvState* env_state, uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_get_undefined(env, &result);
@@ -1176,9 +1192,9 @@ extern "C" int snapi_bridge_get_undefined(SnapiEnvState* env_state, uint32_t* ou
 }
 
 extern "C" int snapi_bridge_get_null(SnapiEnvState* env_state, uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_get_null(env, &result);
@@ -1188,9 +1204,9 @@ extern "C" int snapi_bridge_get_null(SnapiEnvState* env_state, uint32_t* out_id)
 }
 
 extern "C" int snapi_bridge_get_boolean(SnapiEnvState* env_state, int value, uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_get_boolean(env, value != 0, &result);
@@ -1200,9 +1216,9 @@ extern "C" int snapi_bridge_get_boolean(SnapiEnvState* env_state, int value, uin
 }
 
 extern "C" int snapi_bridge_get_global(SnapiEnvState* env_state, uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_get_global(env, &result);
@@ -1214,9 +1230,9 @@ extern "C" int snapi_bridge_get_global(SnapiEnvState* env_state, uint32_t* out_i
 extern "C" int snapi_bridge_create_string_utf8(SnapiEnvState* env_state, const char* str,
                                                uint32_t wasm_length,
                                                uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   size_t length =
       (wasm_length == 0xFFFFFFFFu) ? NAPI_AUTO_LENGTH : (size_t)wasm_length;
@@ -1230,9 +1246,9 @@ extern "C" int snapi_bridge_create_string_utf8(SnapiEnvState* env_state, const c
 extern "C" int snapi_bridge_create_string_latin1(SnapiEnvState* env_state, const char* str,
                                                  uint32_t wasm_length,
                                                  uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   size_t length =
       (wasm_length == 0xFFFFFFFFu) ? NAPI_AUTO_LENGTH : (size_t)wasm_length;
@@ -1244,9 +1260,9 @@ extern "C" int snapi_bridge_create_string_latin1(SnapiEnvState* env_state, const
 }
 
 extern "C" int snapi_bridge_create_int32(SnapiEnvState* env_state, int32_t value, uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_create_int32(env, value, &result);
@@ -1256,9 +1272,9 @@ extern "C" int snapi_bridge_create_int32(SnapiEnvState* env_state, int32_t value
 }
 
 extern "C" int snapi_bridge_create_uint32(SnapiEnvState* env_state, uint32_t value, uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_create_uint32(env, value, &result);
@@ -1268,9 +1284,9 @@ extern "C" int snapi_bridge_create_uint32(SnapiEnvState* env_state, uint32_t val
 }
 
 extern "C" int snapi_bridge_create_double(SnapiEnvState* env_state, double value, uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_create_double(env, value, &result);
@@ -1280,9 +1296,9 @@ extern "C" int snapi_bridge_create_double(SnapiEnvState* env_state, double value
 }
 
 extern "C" int snapi_bridge_create_int64(SnapiEnvState* env_state, int64_t value, uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_create_int64(env, value, &result);
@@ -1292,9 +1308,9 @@ extern "C" int snapi_bridge_create_int64(SnapiEnvState* env_state, int64_t value
 }
 
 extern "C" int snapi_bridge_create_object(SnapiEnvState* env_state, uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_create_object(env, &result);
@@ -1304,9 +1320,9 @@ extern "C" int snapi_bridge_create_object(SnapiEnvState* env_state, uint32_t* ou
 }
 
 extern "C" int snapi_bridge_create_array(SnapiEnvState* env_state, uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_create_array(env, &result);
@@ -1317,9 +1333,9 @@ extern "C" int snapi_bridge_create_array(SnapiEnvState* env_state, uint32_t* out
 
 extern "C" int snapi_bridge_create_array_with_length(SnapiEnvState* env_state, uint32_t length,
                                                      uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_create_array_with_length(env, (size_t)length, &result);
@@ -1335,9 +1351,9 @@ extern "C" int snapi_bridge_create_array_with_length(SnapiEnvState* env_state, u
 extern "C" int snapi_bridge_get_value_string_utf8(SnapiEnvState* env_state, uint32_t id, char* buf,
                                                   size_t bufsize,
                                                   size_t* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1347,9 +1363,9 @@ extern "C" int snapi_bridge_get_value_string_utf8(SnapiEnvState* env_state, uint
 extern "C" int snapi_bridge_get_value_string_latin1(SnapiEnvState* env_state, uint32_t id, char* buf,
                                                     size_t bufsize,
                                                     size_t* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1357,9 +1373,9 @@ extern "C" int snapi_bridge_get_value_string_latin1(SnapiEnvState* env_state, ui
 }
 
 extern "C" int snapi_bridge_get_value_int32(SnapiEnvState* env_state, uint32_t id, int32_t* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1367,9 +1383,9 @@ extern "C" int snapi_bridge_get_value_int32(SnapiEnvState* env_state, uint32_t i
 }
 
 extern "C" int snapi_bridge_get_value_uint32(SnapiEnvState* env_state, uint32_t id, uint32_t* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1377,9 +1393,9 @@ extern "C" int snapi_bridge_get_value_uint32(SnapiEnvState* env_state, uint32_t 
 }
 
 extern "C" int snapi_bridge_get_value_double(SnapiEnvState* env_state, uint32_t id, double* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1387,9 +1403,9 @@ extern "C" int snapi_bridge_get_value_double(SnapiEnvState* env_state, uint32_t 
 }
 
 extern "C" int snapi_bridge_get_value_int64(SnapiEnvState* env_state, uint32_t id, int64_t* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1397,9 +1413,9 @@ extern "C" int snapi_bridge_get_value_int64(SnapiEnvState* env_state, uint32_t i
 }
 
 extern "C" int snapi_bridge_get_value_bool(SnapiEnvState* env_state, uint32_t id, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1415,9 +1431,9 @@ extern "C" int snapi_bridge_get_value_bool(SnapiEnvState* env_state, uint32_t id
 // ============================================================
 
 extern "C" int snapi_bridge_typeof(SnapiEnvState* env_state, uint32_t id, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1429,9 +1445,9 @@ extern "C" int snapi_bridge_typeof(SnapiEnvState* env_state, uint32_t id, int* r
 }
 
 extern "C" int snapi_bridge_is_array(SnapiEnvState* env_state, uint32_t id, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1443,9 +1459,9 @@ extern "C" int snapi_bridge_is_array(SnapiEnvState* env_state, uint32_t id, int*
 }
 
 extern "C" int snapi_bridge_is_error(SnapiEnvState* env_state, uint32_t id, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1457,9 +1473,9 @@ extern "C" int snapi_bridge_is_error(SnapiEnvState* env_state, uint32_t id, int*
 }
 
 extern "C" int snapi_bridge_is_arraybuffer(SnapiEnvState* env_state, uint32_t id, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1471,9 +1487,9 @@ extern "C" int snapi_bridge_is_arraybuffer(SnapiEnvState* env_state, uint32_t id
 }
 
 extern "C" int snapi_bridge_is_typedarray(SnapiEnvState* env_state, uint32_t id, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1485,9 +1501,9 @@ extern "C" int snapi_bridge_is_typedarray(SnapiEnvState* env_state, uint32_t id,
 }
 
 extern "C" int snapi_bridge_is_dataview(SnapiEnvState* env_state, uint32_t id, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1499,9 +1515,9 @@ extern "C" int snapi_bridge_is_dataview(SnapiEnvState* env_state, uint32_t id, i
 }
 
 extern "C" int snapi_bridge_is_date(SnapiEnvState* env_state, uint32_t id, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1513,9 +1529,9 @@ extern "C" int snapi_bridge_is_date(SnapiEnvState* env_state, uint32_t id, int* 
 }
 
 extern "C" int snapi_bridge_is_promise(SnapiEnvState* env_state, uint32_t id, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1530,7 +1546,7 @@ extern "C" int snapi_bridge_instanceof(SnapiEnvState* env_state, uint32_t obj_id
                                        int* result) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   napi_value ctor = LoadValue(*bridge_state, ctor_id);
@@ -1547,9 +1563,9 @@ extern "C" int snapi_bridge_instanceof(SnapiEnvState* env_state, uint32_t obj_id
 // ============================================================
 
 extern "C" int snapi_bridge_coerce_to_bool(SnapiEnvState* env_state, uint32_t id, uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1563,7 +1579,7 @@ extern "C" int snapi_bridge_coerce_to_bool(SnapiEnvState* env_state, uint32_t id
 extern "C" int snapi_bridge_coerce_to_number(SnapiEnvState* env_state, uint32_t id, uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1577,7 +1593,7 @@ extern "C" int snapi_bridge_coerce_to_number(SnapiEnvState* env_state, uint32_t 
 extern "C" int snapi_bridge_coerce_to_string(SnapiEnvState* env_state, uint32_t id, uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1591,7 +1607,7 @@ extern "C" int snapi_bridge_coerce_to_string(SnapiEnvState* env_state, uint32_t 
 extern "C" int snapi_bridge_coerce_to_object(SnapiEnvState* env_state, uint32_t id, uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -1610,7 +1626,7 @@ extern "C" int snapi_bridge_set_property(SnapiEnvState* env_state, uint32_t obj_
                                          uint32_t val_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   napi_value key = LoadValue(*bridge_state, key_id);
@@ -1623,7 +1639,7 @@ extern "C" int snapi_bridge_get_property(SnapiEnvState* env_state, uint32_t obj_
                                          uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   napi_value key = LoadValue(*bridge_state, key_id);
@@ -1639,7 +1655,7 @@ extern "C" int snapi_bridge_has_property(SnapiEnvState* env_state, uint32_t obj_
                                          int* result) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   napi_value key = LoadValue(*bridge_state, key_id);
@@ -1655,7 +1671,7 @@ extern "C" int snapi_bridge_has_own_property(SnapiEnvState* env_state, uint32_t 
                                              int* result) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   napi_value key = LoadValue(*bridge_state, key_id);
@@ -1671,7 +1687,7 @@ extern "C" int snapi_bridge_delete_property(SnapiEnvState* env_state, uint32_t o
                                             int* result) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   napi_value key = LoadValue(*bridge_state, key_id);
@@ -1688,7 +1704,7 @@ extern "C" int snapi_bridge_set_named_property(SnapiEnvState* env_state, uint32_
                                                uint32_t val_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   napi_value val = LoadValue(*bridge_state, val_id);
@@ -1701,7 +1717,7 @@ extern "C" int snapi_bridge_get_named_property(SnapiEnvState* env_state, uint32_
                                                uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj || !name) return napi_invalid_arg;
@@ -1717,7 +1733,7 @@ extern "C" int snapi_bridge_has_named_property(SnapiEnvState* env_state, uint32_
                                                int* result) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj || !name) return napi_invalid_arg;
@@ -1732,7 +1748,7 @@ extern "C" int snapi_bridge_set_element(SnapiEnvState* env_state, uint32_t obj_i
                                         uint32_t val_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   napi_value val = LoadValue(*bridge_state, val_id);
@@ -1744,7 +1760,7 @@ extern "C" int snapi_bridge_get_element(SnapiEnvState* env_state, uint32_t obj_i
                                         uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -1759,7 +1775,7 @@ extern "C" int snapi_bridge_has_element(SnapiEnvState* env_state, uint32_t obj_i
                                         int* result) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -1774,7 +1790,7 @@ extern "C" int snapi_bridge_delete_element(SnapiEnvState* env_state, uint32_t ob
                                            int* result) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -1787,9 +1803,9 @@ extern "C" int snapi_bridge_delete_element(SnapiEnvState* env_state, uint32_t ob
 
 extern "C" int snapi_bridge_get_array_length(SnapiEnvState* env_state, uint32_t arr_id,
                                              uint32_t* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value arr = LoadValue(*bridge_state, arr_id);
   if (!arr) return napi_invalid_arg;
@@ -1800,7 +1816,7 @@ extern "C" int snapi_bridge_get_property_names(SnapiEnvState* env_state, uint32_
                                                uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -1817,7 +1833,7 @@ extern "C" int snapi_bridge_get_all_property_names(SnapiEnvState* env_state, uin
                                                    uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -1833,7 +1849,7 @@ extern "C" int snapi_bridge_get_all_property_names(SnapiEnvState* env_state, uin
 extern "C" int snapi_bridge_get_prototype(SnapiEnvState* env_state, uint32_t obj_id, uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -1847,7 +1863,7 @@ extern "C" int snapi_bridge_get_prototype(SnapiEnvState* env_state, uint32_t obj
 extern "C" int snapi_bridge_object_freeze(SnapiEnvState* env_state, uint32_t obj_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -1857,7 +1873,7 @@ extern "C" int snapi_bridge_object_freeze(SnapiEnvState* env_state, uint32_t obj
 extern "C" int snapi_bridge_object_seal(SnapiEnvState* env_state, uint32_t obj_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -1870,9 +1886,9 @@ extern "C" int snapi_bridge_object_seal(SnapiEnvState* env_state, uint32_t obj_i
 
 extern "C" int snapi_bridge_strict_equals(SnapiEnvState* env_state, uint32_t a_id, uint32_t b_id,
                                           int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value a = LoadValue(*bridge_state, a_id);
   napi_value b = LoadValue(*bridge_state, b_id);
@@ -1892,7 +1908,7 @@ extern "C" int snapi_bridge_create_error(SnapiEnvState* env_state, uint32_t code
                                          uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value code = LoadValue(*bridge_state, code_id);  // can be null (0)
   napi_value msg = LoadValue(*bridge_state, msg_id);
@@ -1909,7 +1925,7 @@ extern "C" int snapi_bridge_create_type_error(SnapiEnvState* env_state, uint32_t
                                               uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value code = LoadValue(*bridge_state, code_id);
   napi_value msg = LoadValue(*bridge_state, msg_id);
@@ -1926,7 +1942,7 @@ extern "C" int snapi_bridge_create_range_error(SnapiEnvState* env_state, uint32_
                                                uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value code = LoadValue(*bridge_state, code_id);
   napi_value msg = LoadValue(*bridge_state, msg_id);
@@ -1941,7 +1957,7 @@ extern "C" int snapi_bridge_create_range_error(SnapiEnvState* env_state, uint32_
 extern "C" int snapi_bridge_throw(SnapiEnvState* env_state, uint32_t error_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value error = LoadValue(*bridge_state, error_id);
   if (!error) return napi_invalid_arg;
@@ -1951,7 +1967,7 @@ extern "C" int snapi_bridge_throw(SnapiEnvState* env_state, uint32_t error_id) {
 extern "C" int snapi_bridge_throw_error(SnapiEnvState* env_state, const char* code, const char* msg) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   return napi_throw_error(env, code, msg);
 }
@@ -1960,7 +1976,7 @@ extern "C" int snapi_bridge_throw_type_error(SnapiEnvState* env_state, const cha
                                              const char* msg) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   return napi_throw_type_error(env, code, msg);
 }
@@ -1969,15 +1985,15 @@ extern "C" int snapi_bridge_throw_range_error(SnapiEnvState* env_state, const ch
                                               const char* msg) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   return napi_throw_range_error(env, code, msg);
 }
 
 extern "C" int snapi_bridge_is_exception_pending(SnapiEnvState* env_state, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   bool pending;
   napi_status s = napi_is_exception_pending(env, &pending);
@@ -1987,9 +2003,9 @@ extern "C" int snapi_bridge_is_exception_pending(SnapiEnvState* env_state, int* 
 }
 
 extern "C" int snapi_bridge_get_and_clear_last_exception(SnapiEnvState* env_state, uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_get_and_clear_last_exception(env, &result);
@@ -2004,9 +2020,9 @@ extern "C" int snapi_bridge_get_and_clear_last_exception(SnapiEnvState* env_stat
 
 extern "C" int snapi_bridge_create_symbol(SnapiEnvState* env_state, uint32_t description_id,
                                           uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value description = LoadValue(*bridge_state, description_id);  // can be null (0)
   napi_value result;
@@ -2022,9 +2038,9 @@ extern "C" int snapi_bridge_create_symbol(SnapiEnvState* env_state, uint32_t des
 
 extern "C" int snapi_bridge_create_bigint_int64(SnapiEnvState* env_state, int64_t value,
                                                 uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_create_bigint_int64(env, value, &result);
@@ -2035,9 +2051,9 @@ extern "C" int snapi_bridge_create_bigint_int64(SnapiEnvState* env_state, int64_
 
 extern "C" int snapi_bridge_create_bigint_uint64(SnapiEnvState* env_state, uint64_t value,
                                                  uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_create_bigint_uint64(env, value, &result);
@@ -2048,9 +2064,9 @@ extern "C" int snapi_bridge_create_bigint_uint64(SnapiEnvState* env_state, uint6
 
 extern "C" int snapi_bridge_get_value_bigint_int64(SnapiEnvState* env_state, uint32_t id, int64_t* value,
                                                    int* lossless) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -2064,9 +2080,9 @@ extern "C" int snapi_bridge_get_value_bigint_int64(SnapiEnvState* env_state, uin
 extern "C" int snapi_bridge_get_value_bigint_uint64(SnapiEnvState* env_state, uint32_t id,
                                                     uint64_t* value,
                                                     int* lossless) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -2084,7 +2100,7 @@ extern "C" int snapi_bridge_get_value_bigint_uint64(SnapiEnvState* env_state, ui
 extern "C" int snapi_bridge_create_date(SnapiEnvState* env_state, double time, uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_create_date(env, time, &result);
@@ -2094,9 +2110,9 @@ extern "C" int snapi_bridge_create_date(SnapiEnvState* env_state, double time, u
 }
 
 extern "C" int snapi_bridge_get_date_value(SnapiEnvState* env_state, uint32_t id, double* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -2111,7 +2127,7 @@ extern "C" int snapi_bridge_create_promise(SnapiEnvState* env_state, uint32_t* d
                                            uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   // The deferred's entry and the promise's value slot, before the deferred
   // roots its resolver: a refusal leaves no promise the guest cannot settle.
@@ -2133,7 +2149,7 @@ extern "C" int snapi_bridge_resolve_deferred(SnapiEnvState* env_state, uint32_t 
                                              uint32_t value_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, value_id);
   if (!val) return napi_invalid_arg;
@@ -2148,7 +2164,7 @@ extern "C" int snapi_bridge_reject_deferred(SnapiEnvState* env_state, uint32_t d
                                             uint32_t value_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, value_id);
   if (!val) return napi_invalid_arg;
@@ -2167,7 +2183,7 @@ extern "C" int snapi_bridge_create_arraybuffer(SnapiEnvState* env_state, uint32_
                                                uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   void* data;
   napi_value result;
@@ -2288,7 +2304,7 @@ extern "C" int snapi_bridge_create_external_arraybuffer_guest_finalized(
     uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   void* data = (void*)(uintptr_t)data_addr;
   napi_value result;
@@ -2319,7 +2335,7 @@ extern "C" int snapi_bridge_create_external_buffer_guest_finalized(
     uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   void* data = (void*)(uintptr_t)data_addr;
   napi_value result;
@@ -2351,7 +2367,7 @@ extern "C" int snapi_bridge_create_external_arraybuffer_finalized(
     void* finalize_hint, uint64_t* backing_store_token_out, uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   void* data = (void*)(uintptr_t)data_addr;
   napi_value result;
@@ -2371,7 +2387,7 @@ extern "C" int snapi_bridge_create_external_buffer_finalized(
     void* finalize_hint, uint64_t* backing_store_token_out, uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   void* data = (void*)(uintptr_t)data_addr;
   napi_value result;
@@ -2391,7 +2407,7 @@ extern "C" int snapi_bridge_create_external_arraybuffer(SnapiEnvState* env_state
                                                         uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   void* data = (void*)(uintptr_t)data_addr;
   napi_value result;
@@ -2411,7 +2427,7 @@ extern "C" int snapi_bridge_create_external_buffer(SnapiEnvState* env_state, uin
                                                    uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   void* data = (void*)(uintptr_t)data_addr;
   napi_value result;
@@ -2426,9 +2442,9 @@ extern "C" int snapi_bridge_create_external_buffer(SnapiEnvState* env_state, uin
 }
 
 extern "C" int snapi_bridge_is_sharedarraybuffer(SnapiEnvState* env_state, uint32_t id, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -2444,7 +2460,7 @@ extern "C" int snapi_bridge_create_sharedarraybuffer(SnapiEnvState* env_state, u
                                                      uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   void* data = nullptr;
   napi_value result;
@@ -2460,7 +2476,7 @@ extern "C" int snapi_bridge_node_api_set_prototype(SnapiEnvState* env_state, uin
                                                    uint32_t prototype_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value object = LoadValue(*bridge_state, object_id);
   napi_value prototype = LoadValue(*bridge_state, prototype_id);
@@ -2472,9 +2488,9 @@ extern "C" int snapi_bridge_get_arraybuffer_info(SnapiEnvState* env_state, uint3
                                                  uint64_t* data_out,
                                                  uint32_t* byte_length,
                                                  uint64_t* backing_store_token_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -2491,9 +2507,9 @@ extern "C" int snapi_bridge_get_arraybuffer_info(SnapiEnvState* env_state, uint3
 }
 
 extern "C" int snapi_bridge_detach_arraybuffer(SnapiEnvState* env_state, uint32_t id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -2501,9 +2517,9 @@ extern "C" int snapi_bridge_detach_arraybuffer(SnapiEnvState* env_state, uint32_
 }
 
 extern "C" int snapi_bridge_is_detached_arraybuffer(SnapiEnvState* env_state, uint32_t id, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -2524,7 +2540,7 @@ extern "C" int snapi_bridge_create_typedarray(SnapiEnvState* env_state, int type
                                               uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value arraybuffer = LoadValue(*bridge_state, arraybuffer_id);
   if (!arraybuffer) return napi_invalid_arg;
@@ -2545,7 +2561,7 @@ extern "C" int snapi_bridge_get_typedarray_info(SnapiEnvState* env_state, uint32
                                                 uint64_t* backing_store_token_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -2578,7 +2594,7 @@ extern "C" int snapi_bridge_create_dataview(SnapiEnvState* env_state, uint32_t b
                                             uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value arraybuffer = LoadValue(*bridge_state, arraybuffer_id);
   if (!arraybuffer) return napi_invalid_arg;
@@ -2598,7 +2614,7 @@ extern "C" int snapi_bridge_get_dataview_info(SnapiEnvState* env_state, uint32_t
                                               uint64_t* backing_store_token_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -2627,7 +2643,7 @@ extern "C" int snapi_bridge_attach_guest_heap_finalizer(SnapiEnvState* env_state
                                                         void* finalize_hint) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
   return napi_add_finalizer(bridge_state->env, val, nullptr,
@@ -2643,7 +2659,7 @@ extern "C" int snapi_bridge_create_external(SnapiEnvState* env_state, uint64_t d
                                             uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   // Store arbitrary u64 data value as a void*. No finalizer.
   napi_value result;
@@ -2656,9 +2672,9 @@ extern "C" int snapi_bridge_create_external(SnapiEnvState* env_state, uint64_t d
 
 extern "C" int snapi_bridge_get_value_external(SnapiEnvState* env_state, uint32_t id,
                                                uint64_t* data_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -2676,9 +2692,9 @@ extern "C" int snapi_bridge_get_value_external(SnapiEnvState* env_state, uint32_
 extern "C" int snapi_bridge_create_reference(SnapiEnvState* env_state, uint32_t value_id,
                                              uint32_t initial_refcount,
                                              uint32_t* ref_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, value_id);
   if (!val) return napi_invalid_arg;
@@ -2694,9 +2710,9 @@ extern "C" int snapi_bridge_create_reference(SnapiEnvState* env_state, uint32_t 
 }
 
 extern "C" int snapi_bridge_delete_reference(SnapiEnvState* env_state, uint32_t ref_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_ref ref = LoadRef(*bridge_state, ref_id);
   if (!ref) return napi_invalid_arg;
@@ -2706,9 +2722,9 @@ extern "C" int snapi_bridge_delete_reference(SnapiEnvState* env_state, uint32_t 
 }
 
 extern "C" int snapi_bridge_reference_ref(SnapiEnvState* env_state, uint32_t ref_id, uint32_t* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_ref ref = LoadRef(*bridge_state, ref_id);
   if (!ref) return napi_invalid_arg;
@@ -2716,9 +2732,9 @@ extern "C" int snapi_bridge_reference_ref(SnapiEnvState* env_state, uint32_t ref
 }
 
 extern "C" int snapi_bridge_reference_unref(SnapiEnvState* env_state, uint32_t ref_id, uint32_t* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_ref ref = LoadRef(*bridge_state, ref_id);
   if (!ref) return napi_invalid_arg;
@@ -2727,9 +2743,9 @@ extern "C" int snapi_bridge_reference_unref(SnapiEnvState* env_state, uint32_t r
 
 extern "C" int snapi_bridge_get_reference_value(SnapiEnvState* env_state, uint32_t ref_id,
                                                 uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_ref ref = LoadRef(*bridge_state, ref_id);
   if (!ref) return napi_invalid_arg;
@@ -2745,9 +2761,9 @@ extern "C" int snapi_bridge_get_reference_value(SnapiEnvState* env_state, uint32
 // ============================================================
 
 extern "C" int snapi_bridge_open_handle_scope(SnapiEnvState* env_state, uint32_t* scope_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_handle_scope scope = nullptr;
   napi_status s = napi_open_handle_scope(env, &scope);
@@ -2761,9 +2777,9 @@ extern "C" int snapi_bridge_open_handle_scope(SnapiEnvState* env_state, uint32_t
 }
 
 extern "C" int snapi_bridge_close_handle_scope(SnapiEnvState* env_state, uint32_t scope_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   const int idx = FindFrameById(*bridge_state, scope_id);
   const std::vector<ScopeFrame>& frames = bridge_state->agent->scope_frames;
   if (idx < 0 || frames[idx].scope == nullptr) {
@@ -2779,9 +2795,9 @@ extern "C" int snapi_bridge_close_handle_scope(SnapiEnvState* env_state, uint32_
 }
 
 extern "C" int snapi_bridge_open_escapable_handle_scope(SnapiEnvState* env_state, uint32_t* scope_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_escapable_handle_scope scope = nullptr;
   napi_status s = napi_open_escapable_handle_scope(env, &scope);
@@ -2795,9 +2811,9 @@ extern "C" int snapi_bridge_open_escapable_handle_scope(SnapiEnvState* env_state
 }
 
 extern "C" int snapi_bridge_close_escapable_handle_scope(SnapiEnvState* env_state, uint32_t scope_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   const int idx = FindFrameById(*bridge_state, scope_id);
   const std::vector<ScopeFrame>& frames = bridge_state->agent->scope_frames;
   if (idx < 0 || frames[idx].esc_scope == nullptr) {
@@ -2813,9 +2829,9 @@ extern "C" int snapi_bridge_close_escapable_handle_scope(SnapiEnvState* env_stat
 extern "C" int snapi_bridge_escape_handle(SnapiEnvState* env_state, uint32_t scope_id,
                                           uint32_t escapee_id,
                                           uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   const int idx = FindFrameById(*bridge_state, scope_id);
   std::vector<ScopeFrame>& frames = bridge_state->agent->scope_frames;
@@ -2843,7 +2859,7 @@ extern "C" int snapi_bridge_type_tag_object(SnapiEnvState* env_state, uint32_t o
                                             uint64_t tag_upper) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -2859,7 +2875,7 @@ extern "C" int snapi_bridge_check_object_type_tag(SnapiEnvState* env_state, uint
                                                   int* result) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -2883,7 +2899,7 @@ extern "C" int snapi_bridge_call_function(SnapiEnvState* env_state, uint32_t rec
                                           uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value recv = LoadValue(*bridge_state, recv_id);
   napi_value func = LoadValue(*bridge_state, func_id);
@@ -2909,7 +2925,7 @@ extern "C" int snapi_bridge_run_script(SnapiEnvState* env_state, uint32_t script
                                        uint32_t* out_value_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value script_val = LoadValue(*bridge_state, script_id);
   if (!script_val) return napi_invalid_arg;
@@ -2927,9 +2943,9 @@ extern "C" int snapi_bridge_run_script(SnapiEnvState* env_state, uint32_t script
 extern "C" int snapi_bridge_create_string_utf16(SnapiEnvState* env_state, const uint16_t* str,
                                                 uint32_t wasm_length,
                                                 uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   size_t length =
       (wasm_length == 0xFFFFFFFFu) ? NAPI_AUTO_LENGTH : (size_t)wasm_length;
@@ -2945,9 +2961,9 @@ extern "C" int snapi_bridge_get_value_string_utf16(SnapiEnvState* env_state, uin
                                                    uint16_t* buf,
                                                    size_t bufsize,
                                                    size_t* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -2963,9 +2979,9 @@ extern "C" int snapi_bridge_create_bigint_words(SnapiEnvState* env_state, int si
                                                 uint32_t word_count,
                                                 const uint64_t* words,
                                                 uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result;
   napi_status s = napi_create_bigint_words(env, sign_bit, (size_t)word_count,
@@ -2979,9 +2995,9 @@ extern "C" int snapi_bridge_get_value_bigint_words(SnapiEnvState* env_state, uin
                                                    int* sign_bit,
                                                    size_t* word_count,
                                                    uint64_t* words) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -2993,18 +3009,18 @@ extern "C" int snapi_bridge_get_value_bigint_words(SnapiEnvState* env_state, uin
 // ============================================================
 
 extern "C" int snapi_bridge_set_instance_data(SnapiEnvState* env_state, uint64_t data_val) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   return napi_set_instance_data(env, (void*)(uintptr_t)data_val,
                                 nullptr, nullptr);
 }
 
 extern "C" int snapi_bridge_get_instance_data(SnapiEnvState* env_state, uint64_t* data_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   void* data = nullptr;
   napi_status s = napi_get_instance_data(env, &data);
@@ -3015,9 +3031,9 @@ extern "C" int snapi_bridge_get_instance_data(SnapiEnvState* env_state, uint64_t
 
 extern "C" int snapi_bridge_adjust_external_memory(SnapiEnvState* env_state, int64_t change,
                                                    int64_t* adjusted) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   return napi_adjust_external_memory(env, change, adjusted);
 }
@@ -3031,7 +3047,7 @@ extern "C" int snapi_bridge_create_buffer(SnapiEnvState* env_state, uint32_t len
                                           uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value buffer;
   void* data = nullptr;
@@ -3048,7 +3064,7 @@ extern "C" int snapi_bridge_create_buffer_copy(SnapiEnvState* env_state, uint32_
                                                uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value buffer;
   void* result_data = nullptr;
@@ -3061,9 +3077,9 @@ extern "C" int snapi_bridge_create_buffer_copy(SnapiEnvState* env_state, uint32_
 }
 
 extern "C" int snapi_bridge_is_buffer(SnapiEnvState* env_state, uint32_t id, int* result) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -3080,7 +3096,7 @@ extern "C" int snapi_bridge_get_buffer_info(SnapiEnvState* env_state, uint32_t i
                                             uint64_t* backing_store_token_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value val = LoadValue(*bridge_state, id);
   if (!val) return napi_invalid_arg;
@@ -3102,7 +3118,7 @@ extern "C" int snapi_bridge_unofficial_acquire_buffer_lease(
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
   if (bridge_state == nullptr || lease_out == nullptr || data_out == nullptr) {
-    return napi_invalid_arg;
+    return env_scope.status();
   }
   napi_value value = LoadValue(*bridge_state, value_id);
   if (value == nullptr) return napi_invalid_arg;
@@ -3127,9 +3143,9 @@ extern "C" int snapi_bridge_unofficial_acquire_buffer_lease(
 
 extern "C" int snapi_bridge_unofficial_release_buffer_lease(
     SnapiEnvState* env_state, uint32_t lease_id, int modified) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   auto lease = static_cast<unofficial_napi_buffer_lease>(
       bridge_state->agent->buffer_lease_handles.Load(lease_id));
   if (lease == nullptr) return napi_invalid_arg;
@@ -3145,7 +3161,7 @@ extern "C" int snapi_bridge_unofficial_create_uint8array(
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
   if (bridge_state == nullptr || data_out == nullptr || value_out == nullptr) {
-    return napi_invalid_arg;
+    return env_scope.status();
   }
   napi_value prototype = nullptr;
   if (prototype_id != 0) {
@@ -3167,7 +3183,7 @@ extern "C" int snapi_bridge_unofficial_create_uint8array_copy(
     uint32_t* value_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr || value_out == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr || value_out == nullptr) return env_scope.status();
   napi_value prototype = nullptr;
   if (prototype_id != 0) {
     prototype = LoadValue(*bridge_state, prototype_id);
@@ -3187,7 +3203,7 @@ extern "C" int snapi_bridge_unofficial_create_guest_backed_typedarray(
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
   if (bridge_state == nullptr || data_out == nullptr || value_out == nullptr) {
-    return napi_invalid_arg;
+    return env_scope.status();
   }
   void* data = nullptr;
   napi_value value = nullptr;
@@ -3207,9 +3223,9 @@ extern "C" int snapi_bridge_unofficial_create_guest_backed_typedarray(
 extern "C" int snapi_bridge_get_node_version(SnapiEnvState* env_state, uint32_t* major,
                                              uint32_t* minor,
                                              uint32_t* patch) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   // Return a reasonable fake version since we're running on pure V8
   if (major) *major = 22;
@@ -3226,7 +3242,7 @@ extern "C" int snapi_bridge_wrap(SnapiEnvState* env_state, uint32_t obj_id, uint
                                  uint32_t* ref_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -3252,7 +3268,7 @@ extern "C" int snapi_bridge_wrap_finalized(SnapiEnvState* env_state, uint32_t ob
                                            uint32_t finalize_hint, uint32_t* ref_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -3277,9 +3293,9 @@ extern "C" int snapi_bridge_wrap_finalized(SnapiEnvState* env_state, uint32_t ob
 }
 
 extern "C" int snapi_bridge_unwrap(SnapiEnvState* env_state, uint32_t obj_id, uint64_t* data_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -3293,7 +3309,7 @@ extern "C" int snapi_bridge_unwrap(SnapiEnvState* env_state, uint32_t obj_id, ui
 extern "C" int snapi_bridge_remove_wrap(SnapiEnvState* env_state, uint32_t obj_id, uint64_t* data_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -3308,7 +3324,7 @@ extern "C" int snapi_bridge_add_finalizer(SnapiEnvState* env_state, uint32_t obj
                                           uint32_t* ref_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -3333,7 +3349,7 @@ extern "C" int snapi_bridge_add_finalizer_cb(SnapiEnvState* env_state, uint32_t 
                                              uint32_t finalize_hint, uint32_t* ref_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -3366,7 +3382,7 @@ extern "C" int snapi_bridge_new_instance(SnapiEnvState* env_state, uint32_t ctor
                                          uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value ctor = LoadValue(*bridge_state, ctor_id);
   if (!ctor) return napi_invalid_arg;
@@ -3400,7 +3416,7 @@ extern "C" int snapi_bridge_define_properties(SnapiEnvState* env_state, uint32_t
                                               const int32_t* attributes) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value obj = LoadValue(*bridge_state, obj_id);
   if (!obj) return napi_invalid_arg;
@@ -3469,7 +3485,7 @@ extern "C" int snapi_bridge_define_class(SnapiEnvState* env_state,
     uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
 
   // The constructor's and every accessor's or method's binding, and the
@@ -3542,9 +3558,9 @@ extern "C" int snapi_bridge_get_cb_info(SnapiEnvState* env_state, uint32_t cbinf
                                         uint32_t* argc_ptr, uint32_t* argv_out,
                                         uint32_t max_argv,
                                         uint32_t* this_out, uint64_t* data_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_callback_info info = FindCallbackInvocation(*bridge_state, cbinfo_id);
   if (info == nullptr) return napi_generic_failure;
@@ -3598,9 +3614,9 @@ extern "C" int snapi_bridge_get_cb_info(SnapiEnvState* env_state, uint32_t cbinf
 // napi_get_new_target — only valid inside a constructor callback
 extern "C" int snapi_bridge_get_new_target(SnapiEnvState* env_state, uint32_t cbinfo_id,
                                            uint32_t* out_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_callback_info info = FindCallbackInvocation(*bridge_state, cbinfo_id);
   if (info == nullptr) return napi_generic_failure;
@@ -3812,7 +3828,7 @@ extern "C" int snapi_bridge_create_function(SnapiEnvState* env_state, const char
                                             uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   if (!ReserveValueSlots(*bridge_state, 1) || !ReserveBindings(*bridge_state, 1)) {
     return napi_generic_failure;
@@ -4052,7 +4068,7 @@ size_t HostNearHeapLimitTrampoline(napi_env env, void* data,
 // the figure through the near-heap-limit callback, which charges it or stops
 // the env. Nonzero when a collection ran.
 extern "C" int snapi_bridge_unofficial_settle_heap(SnapiEnvState* env_state) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* state = env_scope.get();
   if (state == nullptr || state->agent->heap_tracker == nullptr) return 0;
   ReconcileHeapLease(*state->agent, state->env);
@@ -4069,9 +4085,9 @@ extern "C" int snapi_bridge_unofficial_settle_heap(SnapiEnvState* env_state) {
 // one the isolate was created with.
 extern "C" int snapi_bridge_unofficial_set_host_near_heap_limit_callback(
     SnapiEnvState* env_state, const void* data, size_t max_old) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* state = env_scope.get();
-  if (state == nullptr || data == nullptr) return napi_invalid_arg;
+  if (state == nullptr || data == nullptr) return env_scope.status();
   state->agent->heap_tracker = data;
   // Removing a callback is how V8 lowers a limit.
   napi_status status = unofficial_napi_configure_near_heap_limit_callback(
@@ -4139,7 +4155,7 @@ extern "C" int snapi_bridge_unofficial_release_env_with_loop(SnapiEnvState* env_
 extern "C" int snapi_bridge_temporal_install(SnapiEnvState* env_state) {
   BridgeEnvScope scope(env_state);
   auto* state = scope.get();
-  if (state == nullptr) return napi_invalid_arg;
+  if (state == nullptr) return scope.status();
 #ifdef NAPI_HAS_TEMPORAL
   return unofficial_napi_temporal_install(state->env);
 #else
@@ -4151,7 +4167,7 @@ extern "C" int snapi_bridge_unofficial_collect_garbage(
     SnapiEnvState* env_state) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   return unofficial_napi_collect_garbage(env);
 }
@@ -4161,7 +4177,7 @@ extern "C" int snapi_bridge_unofficial_memory_pressure(
     int32_t level) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   return unofficial_napi_memory_pressure(bridge_state->env, level);
 }
 
@@ -4172,7 +4188,7 @@ extern "C" int snapi_bridge_unofficial_event_loop_checkpoint(
     uint32_t* checkpoint_state) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   uint32_t state = unofficial_napi_event_loop_checkpoint_state_none;
   const int status = unofficial_napi_event_loop_checkpoint(
@@ -4191,7 +4207,7 @@ extern "C" int snapi_bridge_unofficial_set_prepare_stack_trace_callback(
     uint32_t callback_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value callback = callback_id == 0 ? nullptr : LoadValue(*bridge_state, callback_id);
   if (callback_id != 0 && callback == nullptr) return napi_invalid_arg;
@@ -4205,7 +4221,7 @@ extern "C" int snapi_bridge_unofficial_get_promise_details(SnapiEnvState* env_st
                                                            int* has_result_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value promise = LoadValue(*bridge_state, promise_id);
   if (promise == nullptr) return napi_invalid_arg;
@@ -4225,7 +4241,7 @@ extern "C" int snapi_bridge_unofficial_get_proxy_details(SnapiEnvState* env_stat
                                                          uint32_t* handler_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value proxy = LoadValue(*bridge_state, proxy_id);
   if (proxy == nullptr) return napi_invalid_arg;
@@ -4244,7 +4260,7 @@ extern "C" int snapi_bridge_unofficial_preview_entries(SnapiEnvState* env_state,
                                                        int* is_key_value_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value value = LoadValue(*bridge_state, value_id);
   if (value == nullptr) return napi_invalid_arg;
@@ -4262,7 +4278,7 @@ extern "C" int snapi_bridge_unofficial_get_call_sites(SnapiEnvState* env_state,
                                                       uint32_t* callsites_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value callsites = nullptr;
   napi_status s = unofficial_napi_get_call_sites(env, frames, &callsites);
@@ -4276,7 +4292,7 @@ extern "C" int snapi_bridge_unofficial_arraybuffer_view_has_buffer(SnapiEnvState
                                                                    int* result_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value value = LoadValue(*bridge_state, value_id);
   if (value == nullptr) return napi_invalid_arg;
@@ -4292,7 +4308,7 @@ extern "C" int snapi_bridge_unofficial_get_constructor_name(SnapiEnvState* env_s
                                                             uint32_t* name_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value value = LoadValue(*bridge_state, value_id);
   if (value == nullptr) return napi_invalid_arg;
@@ -4309,7 +4325,7 @@ extern "C" int snapi_bridge_unofficial_create_private_symbol(SnapiEnvState* env_
                                                              uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   size_t length =
       (wasm_length == 0xFFFFFFFFu) ? NAPI_AUTO_LENGTH : static_cast<size_t>(wasm_length);
@@ -4326,7 +4342,7 @@ extern "C" int snapi_bridge_unofficial_get_continuation_preserved_embedder_data(
     uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result = nullptr;
   napi_status s =
@@ -4341,7 +4357,7 @@ extern "C" int snapi_bridge_unofficial_set_continuation_preserved_embedder_data(
     uint32_t value_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value value = value_id == 0 ? nullptr : LoadValue(*bridge_state, value_id);
   if (value_id != 0 && value == nullptr) return napi_invalid_arg;
@@ -4353,9 +4369,9 @@ extern "C" int snapi_bridge_unofficial_attach_env(
     uint32_t /*fatal_callback_id*/,
     uint32_t /*oom_callback_id*/,
     uint64_t* accepted_hooks_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr || accepted_hooks_out == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr || accepted_hooks_out == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   // Guest callbacks cannot be installed as native provider function pointers.
   // Guest lifecycle stays in the Wasmer bridge, while the provider receives
@@ -4421,9 +4437,9 @@ extern "C" int snapi_bridge_unofficial_stop_execution(SnapiEnvState* env_state) 
 
 extern "C" int snapi_bridge_unofficial_cancel_terminate_execution(
     SnapiEnvState* env_state) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   {
     // Check the sticky stop and clear V8's termination under the same lock
@@ -4471,7 +4487,7 @@ extern "C" int snapi_bridge_unofficial_create_trusted_script(
     SnapiEnvState* state, uint32_t source_id, uint32_t* result_out) {
   BridgeEnvScope env_scope(state);
   auto* bridge = env_scope.get();
-  if (bridge == nullptr || result_out == nullptr) return napi_invalid_arg;
+  if (bridge == nullptr || result_out == nullptr) return env_scope.status();
   *result_out = 0;
   napi_value source = LoadValue(*bridge, source_id), result = nullptr;
   if (source == nullptr) return napi_invalid_arg;
@@ -4482,9 +4498,9 @@ extern "C" int snapi_bridge_unofficial_create_trusted_script(
 }
 
 extern "C" int snapi_bridge_unofficial_is_executing_js(SnapiEnvState* state, int* result_out) {
-  BridgeEnvScope env_scope(state);
+  BridgeEnvScope env_scope(state, AfterStop::kAllow);
   auto* bridge = env_scope.get();
-  if (bridge == nullptr || result_out == nullptr) return napi_invalid_arg;
+  if (bridge == nullptr || result_out == nullptr) return env_scope.status();
   *result_out = 0;
   bool result = false;
   auto status = unofficial_napi_is_executing_js(bridge->env, &result);
@@ -4496,7 +4512,7 @@ extern "C" int snapi_bridge_unofficial_enqueue_microtask(SnapiEnvState* env_stat
                                                          uint32_t callback_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value callback = LoadValue(*bridge_state, callback_id);
   if (callback == nullptr) return napi_invalid_arg;
@@ -4507,7 +4523,7 @@ extern "C" int snapi_bridge_unofficial_set_promise_reject_callback(SnapiEnvState
                                                                    uint32_t callback_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value callback = callback_id == 0 ? nullptr : LoadValue(*bridge_state, callback_id);
   if (callback_id != 0 && callback == nullptr) return napi_invalid_arg;
@@ -4521,7 +4537,7 @@ extern "C" int snapi_bridge_unofficial_get_own_non_index_properties(
     uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr || out_id == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr || out_id == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value value = LoadValue(*bridge_state, value_id);
   if (value == nullptr) return napi_invalid_arg;
@@ -4542,7 +4558,7 @@ extern "C" int snapi_bridge_unofficial_define_lazy_data_properties(
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
   if (bridge_state == nullptr || object_id == 0 || names_id == 0 || initializer_id == 0) {
-    return napi_invalid_arg;
+    return env_scope.status();
   }
   napi_value object = LoadValue(*bridge_state, object_id);
   napi_value names = LoadValue(*bridge_state, names_id);
@@ -4565,7 +4581,7 @@ extern "C" int snapi_bridge_unofficial_is_lazy_data_property(
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
   if (bridge_state == nullptr || result_out == nullptr || object_id == 0 || key_id == 0) {
-    return napi_invalid_arg;
+    return env_scope.status();
   }
   *result_out = 0;
   napi_value object = LoadValue(*bridge_state, object_id);
@@ -4586,7 +4602,7 @@ extern "C" int snapi_bridge_unofficial_set_promise_hooks(
     uint32_t resolve_callback_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value init = init_callback_id == 0 ? nullptr : LoadValue(*bridge_state, init_callback_id);
   napi_value before =
@@ -4605,9 +4621,9 @@ extern "C" int snapi_bridge_unofficial_set_promise_hooks(
 
 extern "C" int snapi_bridge_unofficial_get_hash_seed(SnapiEnvState* env_state,
                                                       uint64_t* hash_seed_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   if (
       hash_seed_out == nullptr) {
@@ -4629,7 +4645,7 @@ extern "C" int snapi_bridge_unofficial_get_error_metadata(
     int32_t* end_column_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value error = LoadValue(*bridge_state, error_id);
   if (error == nullptr) return napi_invalid_arg;
@@ -4665,7 +4681,7 @@ extern "C" int snapi_bridge_unofficial_configure_source_maps(
     uint32_t callback_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value callback = callback_id == 0 ? nullptr : LoadValue(*bridge_state, callback_id);
   if (callback_id != 0 && callback == nullptr) return napi_invalid_arg;
@@ -4677,7 +4693,7 @@ extern "C" int snapi_bridge_unofficial_preserve_error_source_message(
     uint32_t error_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value error = LoadValue(*bridge_state, error_id);
   if (error == nullptr) return napi_invalid_arg;
@@ -4689,7 +4705,7 @@ extern "C" int snapi_bridge_unofficial_mark_promise_as_handled(
     uint32_t promise_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value promise = LoadValue(*bridge_state, promise_id);
   if (promise == nullptr) return napi_invalid_arg;
@@ -4699,9 +4715,9 @@ extern "C" int snapi_bridge_unofficial_mark_promise_as_handled(
 extern "C" int snapi_bridge_unofficial_get_heap_statistics(
     SnapiEnvState* env_state,
     unofficial_napi_heap_statistics* stats_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   if (
       stats_out == nullptr) {
@@ -4715,9 +4731,9 @@ extern "C" int snapi_bridge_unofficial_get_heap_space_statistics(
     unofficial_napi_heap_space_statistics* stats_out,
     uint32_t capacity,
     uint32_t* count_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   if (count_out == nullptr || (capacity > 0 && stats_out == nullptr)) {
     return napi_invalid_arg;
@@ -4728,9 +4744,9 @@ extern "C" int snapi_bridge_unofficial_get_heap_space_statistics(
 extern "C" int snapi_bridge_unofficial_get_heap_code_statistics(
     SnapiEnvState* env_state,
     unofficial_napi_heap_code_statistics* stats_out) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   if (
       stats_out == nullptr) {
@@ -4745,7 +4761,7 @@ extern "C" int snapi_bridge_unofficial_profile_start(SnapiEnvState* env_state,
                                                       uint32_t* profile_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   if (result_out == nullptr || profile_out == nullptr) {
     return napi_invalid_arg;
@@ -4772,7 +4788,7 @@ extern "C" int snapi_bridge_unofficial_profile_stop(SnapiEnvState* env_state,
                                                      uint32_t* json_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   if (json_out == nullptr) return napi_invalid_arg;
   auto profile = reinterpret_cast<unofficial_napi_profile>(
@@ -4795,7 +4811,7 @@ extern "C" int snapi_bridge_unofficial_take_heap_snapshot(
     uint32_t* json_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   if (json_out == nullptr) {
     return napi_invalid_arg;
@@ -4821,7 +4837,7 @@ extern "C" int snapi_bridge_unofficial_structured_clone(
     uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value value = LoadValue(*bridge_state, value_id);
   if (value == nullptr) return napi_invalid_arg;
@@ -4852,7 +4868,7 @@ extern "C" int snapi_bridge_unofficial_message_create(
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
   if (bridge_state == nullptr || message_out == nullptr || in_range_out == nullptr) {
-    return napi_invalid_arg;
+    return env_scope.status();
   }
   napi_value value = LoadValue(*bridge_state, value_id);
   if (value == nullptr) return napi_invalid_arg;
@@ -4894,7 +4910,7 @@ extern "C" int snapi_bridge_unofficial_message_take(
   auto* bridge_state = env_scope.get();
   if (bridge_state == nullptr || value_out == nullptr) {
     unofficial_napi_message_drop(message);
-    return napi_invalid_arg;
+    return env_scope.status();
   }
   napi_value value = nullptr;
   napi_status status =
@@ -4919,7 +4935,7 @@ extern "C" int snapi_bridge_unofficial_notify_datetime_configuration_change(
     SnapiEnvState* env_state) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   return unofficial_napi_notify_datetime_configuration_change(env);
 }
@@ -4928,7 +4944,7 @@ extern "C" int snapi_bridge_unofficial_create_serdes_binding(SnapiEnvState* env_
                                                              uint32_t* out_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value result = nullptr;
   napi_status s = unofficial_napi_create_serdes_binding(env, &result);
@@ -4946,7 +4962,7 @@ extern "C" int snapi_bridge_unofficial_contextify_contains_module_syntax(
     int* result_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value code = LoadValue(*bridge_state, code_id);
   napi_value filename = LoadValue(*bridge_state, filename_id);
@@ -4974,9 +4990,9 @@ static bool ResolveRealm(SnapiEnvState& state, uint32_t realm_id, unofficial_nap
 }
 
 extern "C" int snapi_bridge_unofficial_contextify_dispose(SnapiEnvState* state, uint32_t key_id) {
-  BridgeEnvScope env_scope(state);
+  BridgeEnvScope env_scope(state, AfterStop::kAllow);
   auto* bridge = env_scope.get();
-  if (bridge == nullptr || key_id == 0) return napi_invalid_arg;
+  if (bridge == nullptr || key_id == 0) return env_scope.status();
   unofficial_napi_realm realm;
   if (!ResolveRealm(*bridge, key_id, &realm)) return napi_invalid_arg;
   return unofficial_napi_dispose_realm(bridge->env, realm);
@@ -4994,7 +5010,7 @@ extern "C" int snapi_bridge_unofficial_create_realm(SnapiEnvState* env_state,
                                                     uint32_t* global_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr || realm_out == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr || realm_out == nullptr) return env_scope.status();
   // A nonzero id must resolve; 0 means the field is NULL.
   auto load_optional = [bridge_state](uint32_t id, napi_value* out) {
     *out = id == 0 ? nullptr : LoadValue(*bridge_state, id);
@@ -5026,7 +5042,7 @@ extern "C" int snapi_bridge_unofficial_get_realm(SnapiEnvState* env_state,
                                                  uint32_t* realm_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr || realm_out == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr || realm_out == nullptr) return env_scope.status();
   napi_value value = LoadValue(*bridge_state, value_id);
   if (value == nullptr) return napi_invalid_arg;
   unofficial_napi_realm realm = nullptr;
@@ -5042,7 +5058,7 @@ extern "C" int snapi_bridge_unofficial_set_realm_code_generation(
   BridgeEnvScope env_scope(state);
   auto* bridge = env_scope.get();
   unofficial_napi_realm realm;
-  if (!bridge || !ResolveRealm(*bridge, key_id, &realm)) return napi_invalid_arg;
+  if (!bridge || !ResolveRealm(*bridge, key_id, &realm)) return env_scope.status();
   if (!wire) return unofficial_napi_set_realm_code_generation(bridge->env, realm, nullptr);
 
   auto load = [&](uint32_t id, napi_value* out) {
@@ -5068,7 +5084,7 @@ extern "C" int snapi_bridge_unofficial_enter_realm(SnapiEnvState* env_state,
                                                    uint64_t* scope_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr || scope_out == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr || scope_out == nullptr) return env_scope.status();
   unofficial_napi_realm realm = nullptr;
   if (!ResolveRealm(*bridge_state, realm_id, &realm)) return napi_invalid_arg;
   unofficial_napi_realm_scope scope = 0;
@@ -5079,9 +5095,9 @@ extern "C" int snapi_bridge_unofficial_enter_realm(SnapiEnvState* env_state,
 }
 
 extern "C" int snapi_bridge_unofficial_leave_realm(SnapiEnvState* env_state, uint64_t scope) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   return unofficial_napi_leave_realm(bridge_state->env, scope);
 }
 
@@ -5101,7 +5117,7 @@ extern "C" int snapi_bridge_unofficial_run_script(
     uint32_t* result_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_realm realm = nullptr;
   if (!ResolveRealm(*bridge_state, realm_id, &realm)) return napi_invalid_arg;
@@ -5149,7 +5165,7 @@ extern "C" int snapi_bridge_unofficial_compile_function(
     uint32_t* result_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value source_text = source_text_id == 0 ? nullptr : LoadValue(*bridge_state, source_text_id);
   unofficial_napi_bytecode source_bytecode =
@@ -5205,7 +5221,7 @@ extern "C" int snapi_bridge_unofficial_bytecode_open(
     uint8_t* can_parse_as_module_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value source_text = LoadValue(*bridge_state, source_text_id);
   napi_value filename = LoadValue(*bridge_state, filename_id);
@@ -5260,7 +5276,7 @@ extern "C" int snapi_bridge_unofficial_bytecode_serialize(
     uint32_t* buffer_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_bytecode bytecode = LoadBytecodeHandle(*bridge_state, bytecode_id);
   if (bytecode == nullptr) return napi_invalid_arg;
@@ -5274,9 +5290,9 @@ extern "C" int snapi_bridge_unofficial_bytecode_serialize(
 extern "C" int snapi_bridge_unofficial_bytecode_release(
     SnapiEnvState* env_state,
     uint32_t bytecode_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_bytecode bytecode = LoadBytecodeHandle(*bridge_state, bytecode_id);
   if (bytecode == nullptr) return napi_invalid_arg;
@@ -5303,7 +5319,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_create(
     uint8_t* has_top_level_await_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value wrapper = LoadValue(*bridge_state, wrapper_id);
   napi_value url = LoadValue(*bridge_state, url_id);
@@ -5384,9 +5400,9 @@ extern "C" int snapi_bridge_unofficial_module_wrap_create(
 
 extern "C" int snapi_bridge_unofficial_module_wrap_destroy(SnapiEnvState* env_state,
                                                            uint32_t handle_id) {
-  BridgeEnvScope env_scope(env_state);
+  BridgeEnvScope env_scope(env_state, AfterStop::kAllow);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_module module = LoadModuleWrapHandle(*bridge_state, handle_id);
   if (module == nullptr) return napi_invalid_arg;
@@ -5401,7 +5417,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_link(SnapiEnvState* env_state
                                                         const uint32_t* linked_handle_ids) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_module module = LoadModuleWrapHandle(*bridge_state, handle_id);
   if (module == nullptr) return napi_invalid_arg;
@@ -5422,7 +5438,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_instantiate(SnapiEnvState* en
                                                                uint32_t handle_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_module module = LoadModuleWrapHandle(*bridge_state, handle_id);
   if (module == nullptr) return napi_invalid_arg;
@@ -5436,7 +5452,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_evaluate(SnapiEnvState* env_s
                                                             uint32_t* result_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_module module = LoadModuleWrapHandle(*bridge_state, handle_id);
   if (module == nullptr) return napi_invalid_arg;
@@ -5455,7 +5471,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_evaluate_sync(SnapiEnvState* 
                                                                  uint32_t* result_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_module module = LoadModuleWrapHandle(*bridge_state, handle_id);
   if (module == nullptr) return napi_invalid_arg;
@@ -5479,7 +5495,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_get_namespace(SnapiEnvState* 
                                                                  uint32_t* result_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_module module = LoadModuleWrapHandle(*bridge_state, handle_id);
   if (module == nullptr) return napi_invalid_arg;
@@ -5498,7 +5514,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_get_state(
     int* has_async_graph_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_module module = LoadModuleWrapHandle(*bridge_state, handle_id);
   if (module == nullptr) return napi_invalid_arg;
@@ -5529,7 +5545,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_check_unsettled_top_level_awa
     int* settled_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   if (settled_out == nullptr) return napi_invalid_arg;
   unofficial_napi_module module =
@@ -5549,7 +5565,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_set_export(SnapiEnvState* env
                                                               uint32_t export_value_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_module module = LoadModuleWrapHandle(*bridge_state, handle_id);
   napi_value export_name = LoadValue(*bridge_state, export_name_id);
@@ -5565,7 +5581,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_set_module_source_object(
     uint32_t source_object_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_module module = LoadModuleWrapHandle(*bridge_state, handle_id);
   napi_value source_object = source_object_id == 0 ? nullptr : LoadValue(*bridge_state, source_object_id);
@@ -5580,7 +5596,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_get_module_source_object(
     uint32_t* result_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_module module = LoadModuleWrapHandle(*bridge_state, handle_id);
   if (module == nullptr) return napi_invalid_arg;
@@ -5597,7 +5613,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_create_cached_data(
     uint32_t* result_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_module module = LoadModuleWrapHandle(*bridge_state, handle_id);
   if (module == nullptr) return napi_invalid_arg;
@@ -5614,7 +5630,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_set_hooks(
     uint32_t import_meta_callback_id) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   napi_value import_callback = import_callback_id == 0
                                    ? nullptr
@@ -5641,7 +5657,7 @@ extern "C" int snapi_bridge_unofficial_module_wrap_create_required_module_facade
     uint32_t* result_out) {
   BridgeEnvScope env_scope(env_state);
   auto* bridge_state = env_scope.get();
-  if (bridge_state == nullptr) return napi_invalid_arg;
+  if (bridge_state == nullptr) return env_scope.status();
   napi_env env = bridge_state->env;
   unofficial_napi_module module = LoadModuleWrapHandle(*bridge_state, handle_id);
   if (module == nullptr) return napi_invalid_arg;

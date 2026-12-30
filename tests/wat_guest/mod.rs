@@ -61,6 +61,8 @@ pub enum Fill {
     PreviewEntries,
     /// `napi_create_object`; the size does not matter.
     Object,
+    /// `node_api_create_sharedarraybuffer`.
+    Shared,
 }
 
 /// Runs `guests` in a child process, as the test `test` of this binary, and
@@ -123,6 +125,10 @@ const WAT: &str = r#"(module
     (func $create_latin1 (param i32 i32 i32 i32) (result i32)))
   (import "napi" "napi_create_string_utf16"
     (func $create_utf16 (param i32 i32 i32 i32) (result i32)))
+  (import "napi" "node_api_create_sharedarraybuffer"
+    (func $create_shared (param i32 i32 i32 i32) (result i32)))
+  (import "napi" "napi_get_value_string_utf8"
+    (func $get_utf8 (param i32 i32 i32 i32 i32) (result i32)))
   (import "napi" "napi_create_bigint_words"
     (func $create_bigint_words (param i32 i32 i32 i32 i32) (result i32)))
   (import "napi_extension_wasmer_v0" "unofficial_napi_preview_entries"
@@ -355,8 +361,8 @@ const WAT: &str = r#"(module
       (br_if $next (local.tee $count (i32.sub (local.get $count) (i32.const 1)))))
     (local.get $first))
   (func $create_one (param $kind i32) (param $size i32) (result i32)
-    (block $object (block $entries (block $bigint (block $utf16 (block $latin1 (block $utf8 (block $array
-      (br_table $array $utf8 $latin1 $utf16 $bigint $entries $object (local.get $kind)))
+    (block $shared (block $object (block $entries (block $bigint (block $utf16 (block $latin1 (block $utf8 (block $array
+      (br_table $array $utf8 $latin1 $utf16 $bigint $entries $object $shared (local.get $kind)))
       (return (call $array (global.get $env) (local.get $size) (i32.const 344))))
       (return (call $create_string (global.get $env) (i32.const 0x20000) (local.get $size)
         (i32.const 344))))
@@ -369,7 +375,12 @@ const WAT: &str = r#"(module
       ;; Of the last script result.
       (return (call $preview_entries (global.get $env) (i32.load (i32.const 32)) (i32.const 344)
         (i32.const 348))))
-    (call $create_object (global.get $env) (i32.const 344)))
+    (return (call $create_object (global.get $env) (i32.const 344))))
+    (call $create_shared (global.get $env) (local.get $size) (i32.const 0) (i32.const 344)))
+  (func (export "last_value") (result i32) (i32.load (i32.const 32)))
+  (func (export "string_length") (param $string i32) (result i32)
+    (call $get_utf8 (global.get $env) (local.get $string) (i32.const 0) (i32.const 0)
+      (i32.const 344)))
   ;; The total, or the negated status.
   (func (export "adjust_external_memory") (param $change i64) (result i64)
     (local $status i32)
@@ -749,6 +760,16 @@ impl Guest {
         self.function::<(i32, i32, i32), i32>("fill")
             .call(&mut self.store, kind as i32, size as i32, count as i32)
             .unwrap_or_else(|err| panic!("guest call fill trapped: {err}"))
+    }
+
+    /// The handle of the last script's result, which stays open.
+    pub fn last_value(&mut self) -> i32 {
+        self.call0("last_value")
+    }
+
+    /// `napi_get_value_string_utf8` without a buffer; returns its status.
+    pub fn string_length(&mut self, string: i32) -> i32 {
+        self.call1("string_length", string)
     }
 
     /// `napi_adjust_external_memory`; returns the new total, or the status.

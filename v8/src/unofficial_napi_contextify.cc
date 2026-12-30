@@ -1671,6 +1671,8 @@ napi_status ReadParamsArray(napi_env env,
   if (length > kMaxParams) return napi_invalid_arg;
   out->reserve(std::min<uint32_t>(length, 64));
   for (uint32_t i = 0; i < length; ++i) {
+    // Reading the name before flattened it.
+    NAPI_V8_RETURN_IF_STOPPED(env);
     v8::Local<v8::Value> item;
     if (!array->Get(context, i).ToLocal(&item) || !item->IsString()) return napi_invalid_arg;
     std::string name;
@@ -3083,6 +3085,7 @@ static napi_status MaterializeModuleRequests(
   std::vector<v8::Local<v8::Value>> requests;
   requests.reserve(record->module_requests.size());
   for (uint32_t i = 0; i < record->module_requests.size(); ++i) {
+    NAPI_V8_RETURN_IF_STOPPED(env);
     const auto& request_info = record->module_requests[i];
     std::vector<v8::Local<v8::Name>> attribute_names;
     std::vector<v8::Local<v8::Value>> attribute_values;

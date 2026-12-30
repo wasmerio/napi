@@ -154,6 +154,34 @@ fn other_values_past_the_heap_limit_are_refused() {
         (Fill::BigIntWords, 1 << 18, 2000),
         (Fill::PreviewEntries, 0, 5000),
         (Fill::Object, 0, 60_000_000),
+        (Fill::Shared, 0, 24_000_000),
     ];
     values_past_the_heap_limit("other_values_past_the_heap_limit_are_refused", &fills);
+}
+
+#[test]
+fn strings_made_before_the_heap_limit_are_not_read_after_it() {
+    let test = "strings_made_before_the_heap_limit_are_not_read_after_it";
+    in_child(test, || {
+        let (engine, module) = wat_guest::compile();
+        let (signal, _signals) = mpsc::channel();
+        let mut neighbour = Guest::new(&NapiCtx::default(), &engine, &module, signal.clone());
+        neighbour.create();
+        let ctx = NapiCtx::builder().total_memory_bytes(160 << 20).build();
+        let mut guest = Guest::new(&ctx, &engine, &module, signal);
+        guest.create();
+        // V8 only allocates their 512 MiB when it reads them.
+        let strings = [(); 6].map(|()| {
+            let script = "('x' + 'abcdefghijklmno').repeat((1 << 25) - 2)";
+            assert_eq!(guest.eval(script), 0);
+            guest.last_value()
+        });
+        let status = guest.fill(Fill::Array, 1 << 20, 600);
+        assert_eq!(status, NAPI_PENDING_EXCEPTION);
+        for string in strings {
+            assert_eq!(guest.string_length(string), NAPI_PENDING_EXCEPTION);
+        }
+        assert_eq!(guest.release(), 0);
+        assert_eq!(neighbour.number("6 * 7"), 42);
+    });
 }

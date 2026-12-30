@@ -4028,6 +4028,7 @@ napi_status NAPI_CDECL unofficial_napi_define_lazy_data_properties(
   }
   v8::Local<v8::Object> target = raw_object.As<v8::Object>();
   for (const auto& key : keys) {
+    NAPI_V8_RETURN_IF_STOPPED(env);
     if (!target
              ->SetLazyDataProperty(context, key, LazyDataPropertyGetter, definition,
                                    static_cast<v8::PropertyAttribute>(flags))

@@ -639,6 +639,12 @@ inline bool TerminatedOrTerminating(napi_env env) {
 // ends the process when they don't fit V8's largest store.
 constexpr int kMaxPreallocatedArrayLength = 32 * 1024 * 1024;
 
+// What V8 allocates to flatten `string`, if it is not flat yet.
+size_t StringBytes(v8::Local<v8::String> string) {
+  return static_cast<size_t>(string->Length()) *
+         (string->IsOneByte() ? sizeof(uint8_t) : sizeof(uint16_t));
+}
+
 inline napi_status InvalidArg(napi_env env) {
   if (CheckEnv(env)) {
     return napi_v8_set_last_error(env, napi_invalid_arg, "Invalid argument");
@@ -995,14 +1001,16 @@ bool napi_v8_throw_unless_terminating(v8::Isolate* isolate, v8::Local<v8::Value>
 
 bool napi_v8_terminating(napi_env env) { return TerminatedOrTerminating(env); }
 
+bool napi_v8_stopped(napi_env env) {
+  return env != nullptr && env->agent != nullptr &&
+         env->agent->stopped.load(std::memory_order_acquire);
+}
+
 bool napi_v8_refuses_value(napi_env env, size_t bytes) {
   // Together 16 MiB, the least that a stopped env has left.
   constexpr size_t kSmallValue = 16 * 1024;
   constexpr uint32_t kValuesSinceStop = 1024;
-  if (env == nullptr || env->agent == nullptr ||
-      !env->agent->stopped.load(std::memory_order_acquire)) {
-    return false;
-  }
+  if (!napi_v8_stopped(env)) return false;
   if (bytes > kSmallValue || env->agent->values_since_stop >= kValuesSinceStop) return true;
   ++env->agent->values_since_stop;
   return false;
@@ -2618,11 +2626,15 @@ napi_status NAPI_CDECL napi_define_class(napi_env env,
 
   napi_value ctorValue = napi_v8_wrap_value(env, ctor);
   if (ctorValue == nullptr) return napi_generic_failure;
-  v8::Local<v8::Object> proto = ctor->Get(context, v8::String::NewFromUtf8Literal(env->isolate, "prototype"))
-                                     .ToLocalChecked()
-                                     .As<v8::Object>();
+  v8::Local<v8::Value> prototype;
+  if (!ctor->Get(context, v8::String::NewFromUtf8Literal(env->isolate, "prototype"))
+           .ToLocal(&prototype)) {
+    return napi_generic_failure;
+  }
+  v8::Local<v8::Object> proto = prototype.As<v8::Object>();
 
   for (size_t i = 0; i < property_count; ++i) {
+    NAPI_V8_RETURN_IF_STOPPED(env);
     const napi_property_descriptor& desc = properties[i];
     napi_status status = napi_ok;
     v8::Local<v8::Name> key;
@@ -2778,6 +2790,7 @@ napi_status NAPI_CDECL napi_define_properties(
 
   v8::TryCatch tc(env->isolate);
   for (size_t i = 0; i < property_count; ++i) {
+    NAPI_V8_RETURN_IF_STOPPED(env);
     const napi_property_descriptor& desc = properties[i];
     v8::Local<v8::Name> key;
     if (desc.utf8name != nullptr) {
@@ -3207,6 +3220,7 @@ napi_status NAPI_CDECL napi_get_value_string_utf8(
     return napi_v8_set_last_error(env, napi_string_expected, "A string was expected");
   }
   v8::Local<v8::String> str = local.As<v8::String>();
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, StringBytes(str));
   if (buf == nullptr) {
     if (result == nullptr) {
       return napi_v8_set_last_error(env, napi_invalid_arg, "Invalid argument");
@@ -3235,6 +3249,7 @@ napi_status NAPI_CDECL napi_get_value_string_latin1(
     return napi_v8_set_last_error(env, napi_string_expected, "A string was expected");
   }
   v8::Local<v8::String> str = local.As<v8::String>();
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, StringBytes(str));
   if (buf == nullptr) {
     if (result == nullptr) {
       return napi_v8_set_last_error(env, napi_invalid_arg, "Invalid argument");
@@ -3268,6 +3283,7 @@ napi_status NAPI_CDECL napi_get_value_string_utf16(napi_env env,
     return napi_v8_set_last_error(env, napi_string_expected, "A string was expected");
   }
   v8::Local<v8::String> str = local.As<v8::String>();
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, StringBytes(str));
   if (buf == nullptr) {
     if (result == nullptr) {
       return napi_v8_set_last_error(env, napi_invalid_arg, "Invalid argument");
