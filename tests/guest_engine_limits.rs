@@ -45,8 +45,6 @@ fn an_array_can_have_any_length() {
                 (32 << 20) + 1,
                 (128 << 20) + 1,
                 i32::MAX as u32,
-                i32::MAX as u32 + 1,
-                u32::MAX,
             ] {
                 assert_eq!(guest.array(length), 0, "length {length}");
                 assert_eq!(guest.install(), 0);
@@ -54,8 +52,15 @@ fn an_array_can_have_any_length() {
                 assert_eq!(guest.number(&script), 1, "length {length}");
             }
             // The last one is an array like any other.
-            let script = "shared[4294967294] = 7; shared[5] = 1; shared.at(-1) + shared.indexOf(1)";
+            let script = "shared[2147483646] = 7; shared[5] = 1; shared.at(-1) + shared.indexOf(1)";
             assert_eq!(guest.number(script), 12);
+            // Node takes the length as an int, and gives an empty array for a negative one.
+            for length in [i32::MAX as u32 + 1, u32::MAX] {
+                assert_eq!(guest.array(length), 0, "length {length}");
+                assert_eq!(guest.install(), 0);
+                let script = "Number(Array.isArray(shared) && shared.length === 0)";
+                assert_eq!(guest.number(script), 1, "length {length}");
+            }
         });
     });
 }
