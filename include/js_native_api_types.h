@@ -16,6 +16,11 @@
 #endif
 #endif
 
+// The guest ABI is 32-bit (docs/node-api.md, "The guest ABI").
+#if defined(__wasm64__)
+#error "N-API has no wasm64 guest ABI: build the guest for wasm32"
+#endif
+
 // This file needs to be compatible with C compilers.
 // This is a public include file, and these includes have essentially
 // become part of its API.

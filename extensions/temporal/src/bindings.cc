@@ -371,7 +371,7 @@ extern "C" napi_status NAPI_CDECL napi_temporal_create(napi_env env, JS* out) {
   return boundary(env, out, [&] { return namespace_for(Api{env}, new_state(Api{env})); });
 }
 
-extern "C" napi_status NAPI_CDECL napi_temporal_install(napi_env env) {
+extern "C" napi_status NAPI_CDECL unofficial_napi_temporal_install(napi_env env) {
   if (!env) return napi_invalid_arg;
   JS result;
   return boundary(env, &result, [&] {

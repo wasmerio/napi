@@ -156,6 +156,37 @@ TEST_F(Test66UnofficialRealm, CreateRealmValidatesItsArguments) {
   EXPECT_EQ(realm, nullptr);
 }
 
+// An engine that cannot apply a restriction refuses it, so napi_ok means it holds.
+TEST_F(Test66UnofficialRealm, CreateRealmNeverDropsACodeGenerationRestriction) {
+  EnvScope s(runtime_.get());
+  for (bool strings : {true, false}) {
+    for (bool wasm : {true, false}) {
+      if (strings && wasm) continue;
+      unofficial_napi_realm_options options;
+      unofficial_napi_realm_options_init(&options);
+      options.allow_code_gen_strings = strings;
+      options.allow_code_gen_wasm = wasm;
+      unofficial_napi_realm realm = nullptr;
+      napi_value global = nullptr;
+      const napi_status status =
+          unofficial_napi_create_realm(s.env, &options, &realm, &global);
+#if defined(NAPI_TEST_ENGINE_QUICKJS)
+      EXPECT_EQ(status, napi_generic_failure);
+      EXPECT_EQ(realm, nullptr);
+      EXPECT_EQ(global, nullptr);
+      bool pending = true;
+      ASSERT_EQ(napi_is_exception_pending(s.env, &pending), napi_ok);
+      EXPECT_FALSE(pending);
+#else
+      ASSERT_EQ(status, napi_ok);
+      const char* probe =
+          "(() => { try { eval('1'); return 'ran'; } catch (e) { return e.name; } })()";
+      EXPECT_EQ(Utf8(s.env, RunIn(s.env, realm, probe)), strings ? "ran" : "EvalError");
+#endif
+    }
+  }
+}
+
 // As with vm.createContext(globalThis) in Node.
 TEST_F(Test66UnofficialRealm, TheEnvsGlobalCanBeASandbox) {
   EnvScope s(runtime_.get());

@@ -256,7 +256,7 @@ static std::string BuildSyntaxArrowMessage(v8::Isolate* isolate,
 }
 
 ErrorSource GetErrorSource(napi_env env, v8::Local<v8::Message> message) {
-  if (env == nullptr || env->isolate == nullptr || message.IsEmpty() ||
+  if (env == nullptr || env->isolate == nullptr || napi_v8_stopped(env) || message.IsEmpty() ||
       message->GetStartPosition() < 0) {
     return {};
   }
@@ -309,12 +309,16 @@ ErrorSource GetErrorSource(napi_env env, v8::Local<v8::Message> message) {
   return {BuildSyntaxArrowMessage(isolate, context, message), true};
 }
 
-void AttachSyntaxArrowMessage(v8::Isolate* isolate,
+void AttachSyntaxArrowMessage(napi_env env,
                               v8::Local<v8::Context> context,
                               v8::Local<v8::Value> exception,
                               v8::Local<v8::Message> message) {
-  if (exception.IsEmpty() || !exception->IsObject() || message.IsEmpty()) return;
+  if (napi_v8_stopped(env) || exception.IsEmpty() || !exception->IsObject() ||
+      message.IsEmpty()) {
+    return;
+  }
 
+  v8::Isolate* isolate = env->isolate;
   v8::Local<v8::Object> err_obj = exception.As<v8::Object>();
   v8::Local<v8::Private> arrow_key = ApiPrivate(isolate, "node:arrowMessage");
   v8::Local<v8::Private> decorated_key = ApiPrivate(isolate, "node:decorated");

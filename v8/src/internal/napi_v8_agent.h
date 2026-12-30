@@ -143,6 +143,9 @@ struct napi_agent__ {
   // isolate (NapiHostMemory), or null when nothing is charged.
   std::shared_ptr<NapiHostMemory> host_memory;
 
+  // What napi_adjust_external_memory was told the isolate's envs hold.
+  int64_t declared_external_memory = 0;
+
   // The embedder budgets or manages the isolate's application, which shares
   // the process with others: tools that make the host write files, start
   // threads or hold unaccounted memory are refused, and the engine does not
@@ -195,6 +198,11 @@ struct napi_agent__ {
   // fail until it is cancelled, as on QuickJS and as Node's can_call_into_js()
   // stays false once the env stops.
   std::atomic<bool> termination_requested{false};
+  // The host stopped the agent for good, at a memory limit for example
+  // (NapiV8StopExecution). Never cleared.
+  std::atomic<bool> stopped{false};
+  // How many small values were made since. Isolate thread only.
+  uint32_t values_since_stop = 0;
   // A no-op JS function, made the first time it is needed. Called right
   // after a termination request, it makes V8 act on the request at its
   // entry, a stack check.

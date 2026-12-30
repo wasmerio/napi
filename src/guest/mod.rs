@@ -23,6 +23,10 @@ pub mod util;
 #[path = "util_js.rs"]
 pub mod util;
 
+use wasmer_engine::{FunctionEnvMut, RuntimeError};
+
+use crate::NapiEnv;
+
 /// How far, in code units, the JS backend scans for a `NAPI_AUTO_LENGTH`
 /// string's terminator (util_js.rs), and the V8 backend for a UTF-16 one. The
 /// V8 backend's UTF-8 and Latin-1 strings scan to the end of guest memory, or
@@ -109,6 +113,80 @@ impl BridgeName {
     pub(crate) fn len(&self) -> u32 {
         self.len
     }
+}
+
+/// How much of each string of a `napi_fatal_error` is printed, in bytes.
+const MAX_FATAL_ERROR_TEXT: usize = 4096;
+
+/// What a guest that called `napi_fatal_error` ends with. The guest asked for
+/// its own end, so this unwinds all of it, also from a callback, where a trap
+/// in the callback's own code would end only the callback.
+#[derive(Debug)]
+pub(crate) struct GuestFatalError;
+
+impl std::fmt::Display for GuestFatalError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the guest called napi_fatal_error")
+    }
+}
+
+impl std::error::Error for GuestFatalError {}
+
+impl GuestFatalError {
+    /// Prints the guest's `location` and `message`, and returns the error its
+    /// import ends the guest with. It has the trap code of `unreachable`,
+    /// which is what an abort compiles to, so a runtime reports it as one.
+    fn raise(location: &str, message: &str) -> RuntimeError {
+        use std::io::Write;
+
+        // Not `eprintln!`, which panics when standard error is gone.
+        let _ = writeln!(
+            std::io::stderr(),
+            "FATAL ERROR: location={location}, message={message}"
+        );
+        // The JS engine's errors have no trap codes.
+        #[cfg(all(target_arch = "wasm32", feature = "js"))]
+        return RuntimeError::user(Box::new(Self));
+        #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
+        RuntimeError::new_from_source(
+            wasmer_engine::sys::vm::Trap::user(Box::new(Self)).into(),
+            Vec::new(),
+            Some(wasmer_engine::TrapCode::UnreachableCodeReached),
+        )
+    }
+}
+
+/// `napi_fatal_error`. It never returns, so `R` is only its import type: `()`,
+/// as `node_api.h` declares it, or `i32`, as published guests may have it.
+pub(crate) fn guest_napi_fatal_error<R>(
+    mut env: FunctionEnvMut<NapiEnv>,
+    loc_ptr: u32,
+    loc_len: u32,
+    msg_ptr: u32,
+    msg_len: u32,
+) -> Result<R, RuntimeError> {
+    let location = fatal_error_text(&mut env, loc_ptr, loc_len);
+    let message = fatal_error_text(&mut env, msg_ptr, msg_len);
+    Err(GuestFatalError::raise(&location, &message))
+}
+
+/// The guest's string at `ptr`, an argument of `napi_fatal_error`, as far as
+/// it is printed.
+fn fatal_error_text(env: &mut FunctionEnvMut<NapiEnv>, ptr: u32, len: u32) -> String {
+    if ptr == 0 {
+        return "(null)".to_string();
+    }
+    let auto_length = len == u32::MAX;
+    let window = MAX_FATAL_ERROR_TEXT.min(len as usize);
+    if let Some(bytes) = util::read_guest_bytes(env, ptr, window) {
+        let nul = bytes.iter().position(|&byte| auto_length && byte == 0);
+        return String::from_utf8_lossy(&bytes[..nul.unwrap_or(window)]).into_owned();
+    }
+    // A string may still end before memory does, which is within the window.
+    if auto_length && let Some(bytes) = util::read_guest_c_string(env, ptr) {
+        return String::from_utf8_lossy(&bytes).into_owned();
+    }
+    "(unreadable)".to_string()
 }
 
 #[cfg(test)]

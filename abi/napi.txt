@@ -1,0 +1,516 @@
+callback napi_async_cleanup_hook (i32 i32) -> ()
+callback napi_async_complete_callback (i32 i32 i32) -> ()
+callback napi_async_execute_callback (i32 i32) -> ()
+callback napi_callback (i32 i32) -> (i32)
+callback napi_cleanup_hook (i32) -> ()
+callback napi_finalize (i32 i32 i32) -> ()
+callback napi_threadsafe_function_call_js (i32 i32 i32 i32) -> ()
+callback node_api_basic_finalize (i32 i32 i32) -> ()
+callback node_api_nogc_finalize (i32 i32 i32) -> ()
+callback unofficial_napi_context_token_callback (i32 i32 i32) -> ()
+callback unofficial_napi_enqueue_foreground_task_callback (i32 i32 i32 i32 i64) -> (i32)
+callback unofficial_napi_env_cleanup_callback (i32 i32) -> (i32)
+callback unofficial_napi_fatal_error_callback (i32 i32 i32) -> ()
+callback unofficial_napi_foreground_task_callback (i32 i32) -> ()
+callback unofficial_napi_foreground_task_cleanup (i32 i32) -> ()
+callback unofficial_napi_interrupt_callback (i32 i32) -> ()
+callback unofficial_napi_near_heap_limit_callback (i32 i32 i32 i32) -> (i32)
+callback unofficial_napi_oom_error_callback (i32 i32 i32 i32) -> ()
+const NAPI_AUTO_LENGTH 4294967295
+const UNOFFICIAL_NAPI_BYTECODE_OPEN_OPTIONS_V1_SIZE 48
+const UNOFFICIAL_NAPI_HEAP_SPACE_NAME_MAX_LENGTH 64
+const UNOFFICIAL_NAPI_MODULE_CREATE_OPTIONS_V1_SIZE 40
+const napi_array_expected 8
+const napi_arraybuffer_expected 19
+const napi_bigint 9
+const napi_bigint64_array 9
+const napi_bigint_expected 17
+const napi_biguint64_array 10
+const napi_boolean 2
+const napi_boolean_expected 7
+const napi_callback_scope_mismatch 14
+const napi_cancelled 11
+const napi_cannot_run_js 23
+const napi_closing 16
+const napi_configurable 4
+const napi_date_expected 18
+const napi_default 0
+const napi_default_jsproperty 7
+const napi_default_method 5
+const napi_detachable_arraybuffer_expected 20
+const napi_enumerable 2
+const napi_escape_called_twice 12
+const napi_external 8
+const napi_float16_array 11
+const napi_float32_array 7
+const napi_float64_array 8
+const napi_function 7
+const napi_function_expected 5
+const napi_generic_failure 9
+const napi_handle_scope_mismatch 13
+const napi_int16_array 3
+const napi_int32_array 5
+const napi_int8_array 0
+const napi_invalid_arg 1
+const napi_key_all_properties 0
+const napi_key_configurable 4
+const napi_key_enumerable 2
+const napi_key_include_prototypes 0
+const napi_key_keep_numbers 0
+const napi_key_numbers_to_strings 1
+const napi_key_own_only 1
+const napi_key_skip_strings 8
+const napi_key_skip_symbols 16
+const napi_key_writable 1
+const napi_name_expected 4
+const napi_no_external_buffers_allowed 22
+const napi_null 1
+const napi_number 3
+const napi_number_expected 6
+const napi_object 6
+const napi_object_expected 2
+const napi_ok 0
+const napi_pending_exception 10
+const napi_queue_full 15
+const napi_static 1024
+const napi_string 4
+const napi_string_expected 3
+const napi_symbol 5
+const napi_tsfn_abort 1
+const napi_tsfn_blocking 1
+const napi_tsfn_nonblocking 0
+const napi_tsfn_release 0
+const napi_uint16_array 4
+const napi_uint32_array 6
+const napi_uint8_array 1
+const napi_uint8_clamped_array 2
+const napi_undefined 0
+const napi_would_deadlock 21
+const napi_writable 1
+const unofficial_napi_buffer_access_read 1
+const unofficial_napi_buffer_access_readwrite 3
+const unofficial_napi_buffer_access_write 2
+const unofficial_napi_bytecode_cache_compile_on_reject 0
+const unofficial_napi_bytecode_cache_validate_only 1
+const unofficial_napi_bytecode_shape_cjs_function 1
+const unofficial_napi_bytecode_shape_module 2
+const unofficial_napi_bytecode_shape_script 0
+const unofficial_napi_env_hook_context_token_assign 1
+const unofficial_napi_env_hook_context_token_unassign 2
+const unofficial_napi_env_hook_enqueue_foreground_task 4
+const unofficial_napi_env_hook_fatal_error 8
+const unofficial_napi_env_hook_oom_error 16
+const unofficial_napi_error_metadata_current 0
+const unofficial_napi_error_metadata_positions_only 2
+const unofficial_napi_error_metadata_take_preserved 1
+const unofficial_napi_error_metadata_thrown_at_only 3
+const unofficial_napi_event_loop_checkpoint_host_tasks 1
+const unofficial_napi_event_loop_checkpoint_microtasks 0
+const unofficial_napi_event_loop_checkpoint_state_host_tasks_admitted 2
+const unofficial_napi_event_loop_checkpoint_state_none 0
+const unofficial_napi_event_loop_checkpoint_state_pending_provider_work 1
+const unofficial_napi_heap_stat_all 0x7fff grows
+const unofficial_napi_heap_stat_array_buffer_memory 16384
+const unofficial_napi_heap_stat_does_zap_garbage 64
+const unofficial_napi_heap_stat_external_memory 8192
+const unofficial_napi_heap_stat_heap_size_limit 32
+const unofficial_napi_heap_stat_malloced_memory 128
+const unofficial_napi_heap_stat_number_of_detached_contexts 1024
+const unofficial_napi_heap_stat_number_of_native_contexts 512
+const unofficial_napi_heap_stat_peak_malloced_memory 256
+const unofficial_napi_heap_stat_total_available_size 8
+const unofficial_napi_heap_stat_total_global_handles_size 2048
+const unofficial_napi_heap_stat_total_heap_size 1
+const unofficial_napi_heap_stat_total_heap_size_executable 2
+const unofficial_napi_heap_stat_total_physical_size 4
+const unofficial_napi_heap_stat_used_global_handles_size 4096
+const unofficial_napi_heap_stat_used_heap_size 16
+const unofficial_napi_js_source_bytecode 1
+const unofficial_napi_js_source_text 0
+const unofficial_napi_memory_pressure_critical 2
+const unofficial_napi_memory_pressure_moderate 1
+const unofficial_napi_memory_pressure_none 0
+const unofficial_napi_module_source_text 1
+const unofficial_napi_module_synthetic 2
+const unofficial_napi_non_constructible 512
+const unofficial_napi_profile_cpu 1
+const unofficial_napi_profile_heap 2
+const unofficial_napi_profile_start_busy 1
+const unofficial_napi_profile_start_ok 0
+export __indirect_function_table table funcref required for callback
+export malloc (i32) -> (i32) required for browser
+export unofficial_napi_guest_malloc (i32) -> (i32) optional for browser
+field napi_extended_error_info.engine_error_code 8 u32
+field napi_extended_error_info.engine_reserved 4 ptr
+field napi_extended_error_info.error_code 12 u32
+field napi_extended_error_info.error_message 0 ptr
+field napi_node_version.major 0 u32
+field napi_node_version.minor 4 u32
+field napi_node_version.patch 8 u32
+field napi_node_version.release 12 ptr
+field napi_property_descriptor.attributes 24 u32
+field napi_property_descriptor.data 28 ptr
+field napi_property_descriptor.getter 12 ptr
+field napi_property_descriptor.method 8 ptr
+field napi_property_descriptor.name 4 ptr
+field napi_property_descriptor.setter 16 ptr
+field napi_property_descriptor.utf8name 0 ptr
+field napi_property_descriptor.value 20 ptr
+field napi_type_tag.lower 0 u64
+field napi_type_tag.upper 8 u64
+field unofficial_napi_bytecode_open_options.cache_byte_length 40 u32
+field unofficial_napi_bytecode_open_options.cache_bytes 36 ptr
+field unofficial_napi_bytecode_open_options.cache_policy 45 u8
+field unofficial_napi_bytecode_open_options.column_offset 32 s32
+field unofficial_napi_bytecode_open_options.filename 12 ptr
+field unofficial_napi_bytecode_open_options.has_cache 44 u8
+field unofficial_napi_bytecode_open_options.host_defined_option_id 24 ptr
+field unofficial_napi_bytecode_open_options.line_offset 28 s32
+field unofficial_napi_bytecode_open_options.params_or_undefined 20 ptr
+field unofficial_napi_bytecode_open_options.realm_or_null 48 ptr
+field unofficial_napi_bytecode_open_options.shape 16 s32
+field unofficial_napi_bytecode_open_options.size 0 u32
+field unofficial_napi_bytecode_open_options.source_text 8 ptr
+field unofficial_napi_bytecode_open_options.version 4 u32
+field unofficial_napi_bytecode_open_result.bytecode 0 ptr
+field unofficial_napi_bytecode_open_result.cache_rejected 4 u8
+field unofficial_napi_bytecode_open_result.can_parse_as_module 5 u8
+field unofficial_napi_code_generation_policy.allow_strings 8 u8
+field unofficial_napi_code_generation_policy.allow_wasm 9 u8
+field unofficial_napi_code_generation_policy.check 12 ptr
+field unofficial_napi_code_generation_policy.size 0 u32
+field unofficial_napi_code_generation_policy.strings_message 16 ptr
+field unofficial_napi_code_generation_policy.version 4 u32
+field unofficial_napi_code_generation_policy.wasm_message 20 ptr
+field unofficial_napi_env_create_options.code_range_size_in_bytes 32 u32
+field unofficial_napi_env_create_options.constrained_memory 16 u64
+field unofficial_napi_env_create_options.guest_heap 40 ptr
+field unofficial_napi_env_create_options.max_old_generation_size_in_bytes 28 u32
+field unofficial_napi_env_create_options.max_young_generation_size_in_bytes 24 u32
+field unofficial_napi_env_create_options.size 0 u32
+field unofficial_napi_env_create_options.stack_limit 36 ptr
+field unofficial_napi_env_create_options.total_memory 8 u64
+field unofficial_napi_env_create_options.version 4 u32
+field unofficial_napi_env_hooks.context_token_assign_callback 12 ptr
+field unofficial_napi_env_hooks.context_token_unassign_callback 16 ptr
+field unofficial_napi_env_hooks.data 8 ptr
+field unofficial_napi_env_hooks.enqueue_foreground_task_callback 20 ptr
+field unofficial_napi_env_hooks.fatal_error_callback 24 ptr
+field unofficial_napi_env_hooks.oom_error_callback 28 ptr
+field unofficial_napi_env_hooks.size 0 u32
+field unofficial_napi_env_hooks.version 4 u32
+field unofficial_napi_error_metadata.end_column 24 s32
+field unofficial_napi_error_metadata.line_number 16 s32
+field unofficial_napi_error_metadata.script_resource_name 4 ptr
+field unofficial_napi_error_metadata.source_line 0 ptr
+field unofficial_napi_error_metadata.start_column 20 s32
+field unofficial_napi_error_metadata.stderr_line 8 ptr
+field unofficial_napi_error_metadata.thrown_at 12 ptr
+field unofficial_napi_heap_code_statistics.bytecode_and_metadata_size 8 u64
+field unofficial_napi_heap_code_statistics.code_and_metadata_size 0 u64
+field unofficial_napi_heap_code_statistics.cpu_profiler_metadata_size 24 u64
+field unofficial_napi_heap_code_statistics.external_script_source_size 16 u64
+field unofficial_napi_heap_snapshot_options.expose_internals 0 u8
+field unofficial_napi_heap_snapshot_options.expose_numeric_values 1 u8
+field unofficial_napi_heap_space_statistics.physical_space_size 88 u64
+field unofficial_napi_heap_space_statistics.space_available_size 80 u64
+field unofficial_napi_heap_space_statistics.space_name 0 u8[64]
+field unofficial_napi_heap_space_statistics.space_size 64 u64
+field unofficial_napi_heap_space_statistics.space_used_size 72 u64
+field unofficial_napi_heap_statistics.array_buffer_memory 128 u64
+field unofficial_napi_heap_statistics.does_zap_garbage 64 u64
+field unofficial_napi_heap_statistics.external_memory 120 u64
+field unofficial_napi_heap_statistics.heap_size_limit 56 u64
+field unofficial_napi_heap_statistics.malloced_memory 72 u64
+field unofficial_napi_heap_statistics.number_of_detached_contexts 96 u64
+field unofficial_napi_heap_statistics.number_of_native_contexts 88 u64
+field unofficial_napi_heap_statistics.peak_malloced_memory 80 u64
+field unofficial_napi_heap_statistics.size 0 u32
+field unofficial_napi_heap_statistics.total_available_size 40 u64
+field unofficial_napi_heap_statistics.total_global_handles_size 104 u64
+field unofficial_napi_heap_statistics.total_heap_size 16 u64
+field unofficial_napi_heap_statistics.total_heap_size_executable 24 u64
+field unofficial_napi_heap_statistics.total_physical_size 32 u64
+field unofficial_napi_heap_statistics.used_global_handles_size 112 u64
+field unofficial_napi_heap_statistics.used_heap_size 48 u64
+field unofficial_napi_heap_statistics.valid_fields 8 u64
+field unofficial_napi_heap_statistics.version 4 u32
+field unofficial_napi_js_source.bytecode 8 ptr
+field unofficial_napi_js_source.kind 0 s32
+field unofficial_napi_js_source.text 4 ptr
+field unofficial_napi_module_create_options.context_or_undefined 20 ptr
+field unofficial_napi_module_create_options.kind 8 u32
+field unofficial_napi_module_create_options.payload.source_text 24 unofficial_napi_source_text_module_options
+field unofficial_napi_module_create_options.payload.synthetic 24 unofficial_napi_synthetic_module_options
+field unofficial_napi_module_create_options.realm_or_null 40 ptr
+field unofficial_napi_module_create_options.size 0 u32
+field unofficial_napi_module_create_options.url 16 ptr
+field unofficial_napi_module_create_options.version 4 u32
+field unofficial_napi_module_create_options.wrapper 12 ptr
+field unofficial_napi_module_create_result.has_top_level_await 8 u8
+field unofficial_napi_module_create_result.module 0 ptr
+field unofficial_napi_module_create_result.module_requests 4 ptr
+field unofficial_napi_module_hooks.import_module_dynamically 8 ptr
+field unofficial_napi_module_hooks.initialize_import_meta_object 12 ptr
+field unofficial_napi_module_hooks.size 0 u32
+field unofficial_napi_module_hooks.version 4 u32
+field unofficial_napi_realm_options.allow_code_gen_strings 24 u8
+field unofficial_napi_realm_options.allow_code_gen_wasm 25 u8
+field unofficial_napi_realm_options.host_defined_option_id 20 ptr
+field unofficial_napi_realm_options.name 12 ptr
+field unofficial_napi_realm_options.origin 16 ptr
+field unofficial_napi_realm_options.own_microtask_queue 26 u8
+field unofficial_napi_realm_options.sandbox_or_null 8 ptr
+field unofficial_napi_realm_options.size 0 u32
+field unofficial_napi_realm_options.version 4 u32
+field unofficial_napi_runtime_options.engine_flags 8 ptr
+field unofficial_napi_runtime_options.engine_flags_length 12 u32
+field unofficial_napi_runtime_options.size 0 u32
+field unofficial_napi_runtime_options.version 4 u32
+field unofficial_napi_source_text_module_options.column_offset 8 s32
+field unofficial_napi_source_text_module_options.host_defined_option_id 12 ptr
+field unofficial_napi_source_text_module_options.line_offset 4 s32
+field unofficial_napi_source_text_module_options.source 0 ptr
+field unofficial_napi_synthetic_module_options.export_names 0 ptr
+field unofficial_napi_synthetic_module_options.synthetic_evaluation_steps 4 ptr
+import env _Z20OSSL_set_max_threadsP15ossl_lib_ctx_sty (i32 i64) -> (i32)
+import env uv_cpu_info (i32 i32) -> (i32)
+import env uv_free_interface_addresses (i32 i32) -> ()
+import env uv_get_free_memory () -> (i64)
+import env uv_get_total_memory () -> (i64)
+import env uv_interface_addresses (i32 i32) -> (i32)
+import env uv_resident_set_memory (i32) -> (i32)
+import napi napi_add_env_cleanup_hook (i32 i32 i32) -> (i32)
+import napi napi_add_finalizer (i32 i32 i32 i32 i32 i32) -> (i32)
+import napi napi_adjust_external_memory (i32 i64 i32) -> (i32)
+import napi napi_call_function (i32 i32 i32 i32 i32 i32) -> (i32)
+import napi napi_check_object_type_tag (i32 i32 i32 i32) -> (i32)
+import napi napi_close_escapable_handle_scope (i32 i32) -> (i32)
+import napi napi_close_handle_scope (i32 i32) -> (i32)
+import napi napi_coerce_to_bool (i32 i32 i32) -> (i32)
+import napi napi_coerce_to_number (i32 i32 i32) -> (i32)
+import napi napi_coerce_to_object (i32 i32 i32) -> (i32)
+import napi napi_coerce_to_string (i32 i32 i32) -> (i32)
+import napi napi_create_array (i32 i32) -> (i32)
+import napi napi_create_array_with_length (i32 i32 i32) -> (i32)
+import napi napi_create_arraybuffer (i32 i32 i32 i32) -> (i32)
+import napi napi_create_bigint_int64 (i32 i64 i32) -> (i32)
+import napi napi_create_bigint_uint64 (i32 i64 i32) -> (i32)
+import napi napi_create_bigint_words (i32 i32 i32 i32 i32) -> (i32)
+import napi napi_create_buffer (i32 i32 i32 i32) -> (i32)
+import napi napi_create_buffer_copy (i32 i32 i32 i32 i32) -> (i32)
+import napi napi_create_dataview (i32 i32 i32 i32 i32) -> (i32)
+import napi napi_create_date (i32 f64 i32) -> (i32)
+import napi napi_create_double (i32 f64 i32) -> (i32)
+import napi napi_create_error (i32 i32 i32 i32) -> (i32)
+import napi napi_create_external (i32 i32 i32 i32 i32) -> (i32)
+import napi napi_create_external_arraybuffer (i32 i32 i32 i32 i32 i32) -> (i32)
+import napi napi_create_external_buffer (i32 i32 i32 i32 i32 i32) -> (i32)
+import napi napi_create_function (i32 i32 i32 i32 i32 i32) -> (i32)
+import napi napi_create_int32 (i32 i32 i32) -> (i32)
+import napi napi_create_int64 (i32 i64 i32) -> (i32)
+import napi napi_create_object (i32 i32) -> (i32)
+import napi napi_create_promise (i32 i32 i32) -> (i32)
+import napi napi_create_range_error (i32 i32 i32 i32) -> (i32)
+import napi napi_create_reference (i32 i32 i32 i32) -> (i32)
+import napi napi_create_string_latin1 (i32 i32 i32 i32) -> (i32)
+import napi napi_create_string_utf16 (i32 i32 i32 i32) -> (i32)
+import napi napi_create_string_utf8 (i32 i32 i32 i32) -> (i32)
+import napi napi_create_symbol (i32 i32 i32) -> (i32)
+import napi napi_create_type_error (i32 i32 i32 i32) -> (i32)
+import napi napi_create_typedarray (i32 i32 i32 i32 i32 i32) -> (i32)
+import napi napi_create_uint32 (i32 i32 i32) -> (i32)
+import napi napi_define_class (i32 i32 i32 i32 i32 i32 i32 i32) -> (i32)
+import napi napi_define_properties (i32 i32 i32 i32) -> (i32)
+import napi napi_delete_element (i32 i32 i32 i32) -> (i32)
+import napi napi_delete_property (i32 i32 i32 i32) -> (i32)
+import napi napi_delete_reference (i32 i32) -> (i32)
+import napi napi_detach_arraybuffer (i32 i32) -> (i32)
+import napi napi_escape_handle (i32 i32 i32 i32) -> (i32)
+import napi napi_fatal_error (i32 i32 i32 i32) -> () or (i32 i32 i32 i32) -> (i32)
+import napi napi_get_all_property_names (i32 i32 i32 i32 i32 i32) -> (i32)
+import napi napi_get_and_clear_last_exception (i32 i32) -> (i32)
+import napi napi_get_array_length (i32 i32 i32) -> (i32)
+import napi napi_get_arraybuffer_info (i32 i32 i32 i32) -> (i32)
+import napi napi_get_boolean (i32 i32 i32) -> (i32)
+import napi napi_get_buffer_info (i32 i32 i32 i32) -> (i32)
+import napi napi_get_cb_info (i32 i32 i32 i32 i32 i32) -> (i32)
+import napi napi_get_dataview_info (i32 i32 i32 i32 i32 i32) -> (i32)
+import napi napi_get_date_value (i32 i32 i32) -> (i32)
+import napi napi_get_element (i32 i32 i32 i32) -> (i32)
+import napi napi_get_global (i32 i32) -> (i32)
+import napi napi_get_instance_data (i32 i32) -> (i32)
+import napi napi_get_last_error_info (i32 i32) -> (i32)
+import napi napi_get_named_property (i32 i32 i32 i32) -> (i32)
+import napi napi_get_new_target (i32 i32 i32) -> (i32)
+import napi napi_get_node_version (i32 i32) -> (i32)
+import napi napi_get_null (i32 i32) -> (i32)
+import napi napi_get_property (i32 i32 i32 i32) -> (i32)
+import napi napi_get_property_names (i32 i32 i32) -> (i32)
+import napi napi_get_prototype (i32 i32 i32) -> (i32)
+import napi napi_get_reference_value (i32 i32 i32) -> (i32)
+import napi napi_get_typedarray_info (i32 i32 i32 i32 i32 i32 i32) -> (i32)
+import napi napi_get_undefined (i32 i32) -> (i32)
+import napi napi_get_value_bigint_int64 (i32 i32 i32 i32) -> (i32)
+import napi napi_get_value_bigint_uint64 (i32 i32 i32 i32) -> (i32)
+import napi napi_get_value_bigint_words (i32 i32 i32 i32 i32) -> (i32)
+import napi napi_get_value_bool (i32 i32 i32) -> (i32)
+import napi napi_get_value_double (i32 i32 i32) -> (i32)
+import napi napi_get_value_external (i32 i32 i32) -> (i32)
+import napi napi_get_value_int32 (i32 i32 i32) -> (i32)
+import napi napi_get_value_int64 (i32 i32 i32) -> (i32)
+import napi napi_get_value_string_latin1 (i32 i32 i32 i32 i32) -> (i32)
+import napi napi_get_value_string_utf16 (i32 i32 i32 i32 i32) -> (i32)
+import napi napi_get_value_string_utf8 (i32 i32 i32 i32 i32) -> (i32)
+import napi napi_get_value_uint32 (i32 i32 i32) -> (i32)
+import napi napi_get_version (i32 i32) -> (i32)
+import napi napi_has_element (i32 i32 i32 i32) -> (i32)
+import napi napi_has_named_property (i32 i32 i32 i32) -> (i32)
+import napi napi_has_own_property (i32 i32 i32 i32) -> (i32)
+import napi napi_has_property (i32 i32 i32 i32) -> (i32)
+import napi napi_instanceof (i32 i32 i32 i32) -> (i32)
+import napi napi_is_array (i32 i32 i32) -> (i32)
+import napi napi_is_arraybuffer (i32 i32 i32) -> (i32)
+import napi napi_is_buffer (i32 i32 i32) -> (i32)
+import napi napi_is_dataview (i32 i32 i32) -> (i32)
+import napi napi_is_date (i32 i32 i32) -> (i32)
+import napi napi_is_detached_arraybuffer (i32 i32 i32) -> (i32)
+import napi napi_is_error (i32 i32 i32) -> (i32)
+import napi napi_is_exception_pending (i32 i32) -> (i32)
+import napi napi_is_promise (i32 i32 i32) -> (i32)
+import napi napi_is_typedarray (i32 i32 i32) -> (i32)
+import napi napi_new_instance (i32 i32 i32 i32 i32) -> (i32)
+import napi napi_object_freeze (i32 i32) -> (i32)
+import napi napi_object_seal (i32 i32) -> (i32)
+import napi napi_open_escapable_handle_scope (i32 i32) -> (i32)
+import napi napi_open_handle_scope (i32 i32) -> (i32)
+import napi napi_reference_ref (i32 i32 i32) -> (i32)
+import napi napi_reference_unref (i32 i32 i32) -> (i32)
+import napi napi_reject_deferred (i32 i32 i32) -> (i32)
+import napi napi_remove_env_cleanup_hook (i32 i32 i32) -> (i32)
+import napi napi_remove_wrap (i32 i32 i32) -> (i32)
+import napi napi_resolve_deferred (i32 i32 i32) -> (i32)
+import napi napi_run_script (i32 i32 i32) -> (i32)
+import napi napi_set_element (i32 i32 i32 i32) -> (i32)
+import napi napi_set_instance_data (i32 i32 i32 i32) -> (i32)
+import napi napi_set_named_property (i32 i32 i32 i32) -> (i32)
+import napi napi_set_property (i32 i32 i32 i32) -> (i32)
+import napi napi_strict_equals (i32 i32 i32 i32) -> (i32)
+import napi napi_throw (i32 i32) -> (i32)
+import napi napi_throw_error (i32 i32 i32) -> (i32)
+import napi napi_throw_range_error (i32 i32 i32) -> (i32)
+import napi napi_throw_type_error (i32 i32 i32) -> (i32)
+import napi napi_type_tag_object (i32 i32 i32) -> (i32)
+import napi napi_typeof (i32 i32 i32) -> (i32)
+import napi napi_unwrap (i32 i32 i32) -> (i32)
+import napi napi_wasm_init_env () -> (i32)
+import napi napi_wrap (i32 i32 i32 i32 i32 i32) -> (i32)
+import napi node_api_create_sharedarraybuffer (i32 i32 i32 i32) -> (i32)
+import napi node_api_is_sharedarraybuffer (i32 i32 i32) -> (i32)
+import napi node_api_set_prototype (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_acquire_buffer_lease (i32 i32 i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_arraybuffer_view_has_buffer (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_attach_env (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_bytecode_open (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_bytecode_release (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_bytecode_serialize (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_cancel_terminate_execution (i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_collect_garbage (i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_compile_function (i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_configure_near_heap_limit_callback (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_configure_runtime (i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_configure_source_maps (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_contextify_compile_function (i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_contextify_contains_module_syntax (i32 i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_contextify_make_context (i32 i32 i32 i32 i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_contextify_run_script (i32 i32 i32 i32 i32 i32 i64 i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_create_env (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_create_guest_backed_typedarray (i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_create_private_symbol (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_create_realm (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_create_serdes_binding (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_create_trusted_script (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_create_uint8array (i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_create_uint8array_copy (i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_create_uninitialized_arraybuffer (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_define_lazy_data_properties (i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_dispose_realm (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_enqueue_microtask (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_enter_realm (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_event_loop_checkpoint (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_get_call_sites (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_get_constructor_name (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_get_continuation_preserved_embedder_data (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_get_error_metadata (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_get_hash_seed (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_get_heap_code_statistics (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_get_heap_space_statistics (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_get_heap_statistics (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_get_own_non_index_properties (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_get_promise_details (i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_get_proxy_details (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_get_realm (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_is_executing_js (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_is_lazy_data_property (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_leave_realm (i32 i64) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_mark_promise_as_handled (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_memory_pressure (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_message_create (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_message_drop (i32) -> ()
+import napi_extension_wasmer_v0 unofficial_napi_message_take (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_check_unsettled_top_level_await (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_create (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_create_cached_data (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_create_required_module_facade (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_destroy (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_evaluate (i32 i32 i64 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_evaluate_sync (i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_get_module_source_object (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_get_namespace (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_get_state (i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_instantiate (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_link (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_set_export (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_set_hooks (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_module_wrap_set_module_source_object (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_notify_datetime_configuration_change (i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_preserve_error_source_message (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_preview_entries (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_profile_start (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_profile_stop (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_release_buffer_lease (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_release_env (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_request_interrupt (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_run_script (i32 i32 i32 i32 i32 i32 i64 i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_set_continuation_preserved_embedder_data (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_set_env_cleanup_callback (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_set_prepare_stack_trace_callback (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_set_promise_hooks (i32 i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_set_promise_reject_callback (i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_set_realm_code_generation (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_structured_clone (i32 i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_take_heap_snapshot (i32 i32 i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_temporal_install (i32) -> (i32)
+import napi_extension_wasmer_v0 unofficial_napi_terminate_execution (i32) -> (i32)
+struct napi_extended_error_info 16 align 4
+struct napi_node_version 16 align 4
+struct napi_property_descriptor 32 align 4
+struct napi_type_tag 16 align 8
+struct unofficial_napi_bytecode_open_options 52 align 4 grows
+struct unofficial_napi_bytecode_open_result 8 align 4
+struct unofficial_napi_code_generation_policy 24 align 4 grows
+struct unofficial_napi_env_create_options 48 align 8 grows
+struct unofficial_napi_env_hooks 32 align 4 grows
+struct unofficial_napi_error_metadata 28 align 4
+struct unofficial_napi_heap_code_statistics 32 align 8
+struct unofficial_napi_heap_snapshot_options 2 align 1
+struct unofficial_napi_heap_space_statistics 96 align 8
+struct unofficial_napi_heap_statistics 136 align 8 grows
+struct unofficial_napi_js_source 12 align 4
+struct unofficial_napi_module_create_options 44 align 4 grows
+struct unofficial_napi_module_create_result 12 align 4 grows
+struct unofficial_napi_module_hooks 16 align 4 grows
+struct unofficial_napi_realm_options 28 align 4 grows
+struct unofficial_napi_runtime_options 16 align 4 grows
+struct unofficial_napi_source_text_module_options 16 align 4
+struct unofficial_napi_synthetic_module_options 8 align 4

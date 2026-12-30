@@ -42,7 +42,7 @@ set `FETCHCONTENT_SOURCE_DIR_TEMPORAL_CAPI` to the unpacked crate and
 
 Native Wasmer hosts can set `NAPI_TEMPORAL_DIR` to the directory containing
 the `napi_temporal` and `temporal_capi` archives. This links the installer.
-A Wasm guest calls `napi_temporal_install` through `napi_extension_wasmer_v0`
+A Wasm guest calls `unofficial_napi_temporal_install` through `napi_extension_wasmer_v0`
 in each realm it chooses. Browser hosts and builds without the archives
 return `napi_generic_failure` for that import.
 
@@ -57,7 +57,7 @@ a native Date instance. Neither entry point looks up `WeakMap`, `Object`,
 #include "napi_temporal.h"
 
 napi_status initialize_realm(napi_env env) {
-  return napi_temporal_install(env);
+  return unofficial_napi_temporal_install(env);
 }
 ```
 

@@ -8,6 +8,14 @@ on:
   workflow_dispatch:
 
 jobs:
+  guest-abi:
+    name: guest-abi
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that abi/napi.txt lists the headers' constants and structs
+        run: python3 abi/facts.py --check
+
   quickjs-native-linux:
     name: quickjs-native-linux
     runs-on: ubuntu-latest

@@ -7,7 +7,7 @@
 use std::ffi::{CString, c_void};
 
 use wasmer_engine::{
-    AsStoreMut, AsStoreRef, Function, FunctionEnv, FunctionEnvMut, Imports, namespace,
+    AsStoreMut, AsStoreRef, Function, FunctionEnv, FunctionEnvMut, Imports, RuntimeError, namespace,
 };
 
 #[cfg(all(target_arch = "wasm32", feature = "js"))]
@@ -29,7 +29,7 @@ use crate::{
     snapi::*,
 };
 
-use super::{BridgeName, abi, compat, util::*};
+use super::{BridgeName, abi, compat, guest_napi_fatal_error, util::*};
 use crate::snapi_js::{
     host_js_get_named_property, host_js_has_named_property, host_js_put_primitive,
     host_js_set_named_property, host_js_value,
@@ -657,7 +657,7 @@ fn guest_unofficial_napi_set_env_cleanup_callback(
     9
 }
 
-fn guest_napi_temporal_install(_env: FunctionEnvMut<NapiEnv>, _napi_env: u32) -> i32 {
+fn guest_unofficial_napi_temporal_install(_env: FunctionEnvMut<NapiEnv>, _napi_env: u32) -> i32 {
     9 // napi_generic_failure: browser hosts use their own built-ins.
 }
 
@@ -1832,6 +1832,15 @@ fn guest_unofficial_napi_create_realm(
     };
     if realm_out_ptr == 0 {
         return 1;
+    }
+    // The host's engine has no per-context code generation gate. The deprecated
+    // contextify call ignores the restriction instead, so the bridge does too.
+    if !options.allow_code_gen_strings || !options.allow_code_gen_wasm {
+        write_guest_u32(&mut env, realm_out_ptr, 0);
+        if global_out_ptr != 0 {
+            write_guest_u32(&mut env, global_out_ptr, 0);
+        }
+        return 9;
     }
     let mut realm = 0u32;
     let mut global = 0u32;
@@ -5711,46 +5720,6 @@ fn guest_napi_get_version(mut env: FunctionEnvMut<NapiEnv>, _e: u32, rp: u32) ->
     0
 }
 
-fn guest_napi_fatal_error(
-    mut env: FunctionEnvMut<NapiEnv>,
-    loc_ptr: u32,
-    loc_len: u32,
-    msg_ptr: u32,
-    msg_len: u32,
-) -> i32 {
-    // Read location and message from guest memory
-    let loc = if loc_ptr != 0 {
-        let len = if loc_len == 0xFFFFFFFFu32 {
-            read_guest_c_string(&mut env, loc_ptr)
-                .map(|v| v.len())
-                .unwrap_or(0)
-        } else {
-            loc_len as usize
-        };
-        read_guest_bytes(&mut env, loc_ptr, len).map(|b| String::from_utf8_lossy(&b).to_string())
-    } else {
-        None
-    };
-    let msg = if msg_ptr != 0 {
-        let len = if msg_len == 0xFFFFFFFFu32 {
-            read_guest_c_string(&mut env, msg_ptr)
-                .map(|v| v.len())
-                .unwrap_or(0)
-        } else {
-            msg_len as usize
-        };
-        read_guest_bytes(&mut env, msg_ptr, len).map(|b| String::from_utf8_lossy(&b).to_string())
-    } else {
-        None
-    };
-    eprintln!(
-        "FATAL ERROR: location={}, message={}",
-        loc.as_deref().unwrap_or("(null)"),
-        msg.as_deref().unwrap_or("(null)")
-    );
-    std::process::abort();
-}
-
 // --- Constructor ---
 
 fn guest_napi_new_instance(
@@ -6051,7 +6020,7 @@ pub fn register_napi_imports(
         "napi_new_instance" => Function::new_typed_with_env(store, fe, guest_napi_new_instance),
         "napi_define_properties" => Function::new_typed_with_env(store, fe, guest_napi_define_properties),
         "napi_define_class" => Function::new_typed_with_env(store, fe, guest_napi_define_class),
-        "napi_fatal_error" => Function::new_typed_with_env(store, fe, guest_napi_fatal_error),
+        "napi_fatal_error" => Function::new_typed_with_env(store, fe, guest_napi_fatal_error::<i32>),
         "napi_get_last_error_info" => Function::new_typed_with_env(store, fe, guest_napi_get_last_error_info),
         "napi_get_version" => Function::new_typed_with_env(store, fe, guest_napi_get_version),
         "napi_add_env_cleanup_hook" => Function::new_typed_with_env(store, fe, guest_napi_add_env_cleanup_hook),
@@ -6059,7 +6028,7 @@ pub fn register_napi_imports(
     };
 
     let napi_extension_wasmer_namespace = namespace! {
-        "napi_temporal_install" => Function::new_typed_with_env(store, fe, guest_napi_temporal_install),
+        "unofficial_napi_temporal_install" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_temporal_install),
         "unofficial_napi_configure_runtime" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_configure_runtime),
         "unofficial_napi_create_env" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_create_env),
         "unofficial_napi_attach_env" => Function::new_typed_with_env(store, fe, guest_unofficial_napi_attach_env),

@@ -27,7 +27,7 @@ void SetModuleErrorArrow(napi_env env,
                          v8::Local<v8::Value> exception,
                          v8::Local<v8::Message> message);
 
-void AttachSyntaxArrowMessage(v8::Isolate* isolate,
+void AttachSyntaxArrowMessage(napi_env env,
                               v8::Local<v8::Context> context,
                               v8::Local<v8::Value> exception,
                               v8::Local<v8::Message> message);

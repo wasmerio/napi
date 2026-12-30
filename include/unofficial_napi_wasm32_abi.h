@@ -27,13 +27,15 @@ typedef struct {
 } unofficial_napi_wasm32_env_create_options_v1;
 
 typedef struct {
+  uint32_t size;
+  uint32_t version;
   uint8_t allow_strings;
   uint8_t allow_wasm;
   uint8_t reserved[2];
   uint32_t check;
   uint32_t strings_message;
   uint32_t wasm_message;
-} unofficial_napi_wasm32_code_generation_policy;
+} unofficial_napi_wasm32_code_generation_policy_v1;
 
 typedef struct {
   uint32_t size;
@@ -112,7 +114,7 @@ typedef struct {
 } unofficial_napi_wasm32_realm_options_v1;
 
 #if defined(__cplusplus)
-static_assert(sizeof(unofficial_napi_wasm32_code_generation_policy) == 16);
+static_assert(sizeof(unofficial_napi_wasm32_code_generation_policy_v1) == 24);
 static_assert(sizeof(unofficial_napi_wasm32_runtime_options_v1) == 16);
 static_assert(sizeof(unofficial_napi_wasm32_env_create_options_v1) == 48);
 static_assert(sizeof(unofficial_napi_wasm32_env_hooks_v1) == 32);
@@ -124,7 +126,7 @@ static_assert(sizeof(unofficial_napi_wasm32_module_create_options_v2) == 44);
 static_assert(sizeof(unofficial_napi_wasm32_module_hooks_v1) == 16);
 static_assert(sizeof(unofficial_napi_wasm32_realm_options_v1) == 28);
 #else
-_Static_assert(sizeof(unofficial_napi_wasm32_code_generation_policy) == 16,
+_Static_assert(sizeof(unofficial_napi_wasm32_code_generation_policy_v1) == 24,
                "wasm32 code_generation_policy wire layout changed");
 _Static_assert(sizeof(unofficial_napi_wasm32_runtime_options_v1) == 16,
                "wasm32 runtime-options wire layout changed");

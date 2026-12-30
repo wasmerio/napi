@@ -314,6 +314,28 @@ napi_status napi_v8_fail_terminating(napi_env env);
     if (napi_v8_terminating(env)) return napi_v8_fail_terminating(env);      \
   } while (0)
 
+// Whether the host stopped the env for good (NapiV8StopExecution). Unlike a
+// termination this is never cancelled. The bridge refuses most calls then; a
+// call that goes on after a V8 call that may have allocated, in a loop for
+// example, checks it before the next one.
+bool napi_v8_stopped(napi_env env);
+#define NAPI_V8_RETURN_IF_STOPPED(env)                                       \
+  do {                                                                       \
+    if (napi_v8_stopped(env)) return napi_v8_fail_terminating(env);          \
+  } while (0)
+
+// For a call that runs no JS and creates a value, of about `bytes` on V8's
+// heap, 0 for an object. It works while the env terminates, as in Node. Once
+// the host stopped the env, maybe at its heap limit, V8 only has the headroom
+// left that lets the env unwind, and ends the process when that is used up:
+// then only some small values can still be made. Reading a string counts as
+// creating one: V8 flattens it first.
+bool napi_v8_refuses_value(napi_env env, size_t bytes);
+#define NAPI_V8_RETURN_IF_VALUE_REFUSED(env, bytes)                          \
+  do {                                                                       \
+    if (napi_v8_refuses_value(env, bytes)) return napi_v8_fail_terminating(env); \
+  } while (0)
+
 // For a V8 host callback (a module hook, say) that ran JS through N-API and
 // failed: moves N-API's pending exception into V8, as Node's callbacks
 // rethrow what their TryCatch caught, and returns true. While the env

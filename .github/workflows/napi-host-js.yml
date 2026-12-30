@@ -66,5 +66,9 @@ jobs:
           echo "TMPDIR=${RUNNER_TEMP}/napi-host-js" >> "$GITHUB_ENV"
       - name: Test Wasm callback ownership and liveness
         run: ./cargo-standalone.sh +nightly test --locked --target wasm32-unknown-unknown --features js --lib -Z build-std=std,panic_abort snapi_js::tests
+      - name: Check that abi/napi.txt lists the imports of this backend
+        run: ./cargo-standalone.sh +nightly test --locked --target wasm32-unknown-unknown --features js --lib -Z build-std=std,panic_abort guest::imports
       - name: Test lazy properties through real guest imports
         run: ./cargo-standalone.sh +nightly test --locked --target wasm32-unknown-unknown --features js --test host_js_lazy_properties -Z build-std=std,panic_abort
+      - name: Check that unknown values are refused
+        run: ./cargo-standalone.sh +nightly test --locked --target wasm32-unknown-unknown --features js --test guest_unknown_inputs -Z build-std=std,panic_abort

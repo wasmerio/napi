@@ -983,6 +983,32 @@ TEST_F(Test65UnofficialContextify, BytecodeCompilePreservesEmbeddedNul) {
   EXPECT_EQ(unofficial_napi_bytecode_release(s.env, open_result.bytecode), napi_ok);
 }
 
+#if defined(NAPI_TEST_ENGINE_V8)
+// V8 makes no string from UTF-8 text of more than 512 MiB, which the text of a
+// much shorter string can have: the call fails, and the env goes on.
+TEST_F(Test65UnofficialContextify, BytecodeCompileRefusesTextThatIsTooLong) {
+  EnvScope s(runtime_.get());
+  napi_value undef = nullptr;
+  ASSERT_EQ(napi_get_undefined(s.env, &undef), napi_ok);
+  unofficial_napi_bytecode_open_options open_options{};
+  open_options.size = sizeof(open_options);
+  open_options.version = UNOFFICIAL_NAPI_BYTECODE_OPEN_OPTIONS_VERSION;
+  ASSERT_EQ(napi_run_script(s.env, Str(s.env, "'//' + '\\u4e00'.repeat(180_000_000)"),
+                            &open_options.source_text),
+            napi_ok);
+  open_options.filename = Str(s.env, "long.js");
+  open_options.shape = unofficial_napi_bytecode_shape_script;
+  open_options.params_or_undefined = undef;
+  open_options.host_defined_option_id = Sym(s.env, "hdo");
+  unofficial_napi_bytecode_open_result open_result{};
+  EXPECT_EQ(unofficial_napi_bytecode_open(s.env, &open_options, &open_result),
+            napi_generic_failure);
+  EXPECT_EQ(open_result.bytecode, nullptr);
+  napi_value after = nullptr;
+  EXPECT_EQ(napi_run_script(s.env, Str(s.env, "6 * 7"), &after), napi_ok);
+}
+#endif
+
 TEST_F(Test65UnofficialContextify, CompileFunctionAcceptsHashbangBody) {
   EnvScope s(runtime_.get());
 

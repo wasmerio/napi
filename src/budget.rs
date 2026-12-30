@@ -29,6 +29,7 @@
 //! value handles, and declared external memory.
 
 use std::ffi::c_void;
+use std::io::Write as _;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -76,6 +77,15 @@ pub const DEFAULT_UNWIND_SLACK: u64 = 16 * MIB;
 /// headroom is what it allocates before termination lands, and it is freed
 /// with the isolate.
 pub const DEFAULT_HEAP_EMERGENCY_HEADROOM: u64 = 1088 * MIB;
+
+/// The largest old generation of one V8 isolate, whatever the guest or the
+/// embedder asks for: 2.5 GiB.
+///
+/// V8 compresses pointers, so a heap can only use 4 GiB of address space. An
+/// isolate that reaches its limit needs room there for
+/// [`DEFAULT_HEAP_EMERGENCY_HEADROOM`] and [`DEFAULT_UNWIND_SLACK`] while it is
+/// stopped. The rest is for young generations and V8's own data.
+pub const MAX_ISOLATE_HEAP: u64 = 2560 * MIB;
 
 /// Isolates that were granted emergency heap headroom, process-wide.
 static HEAP_EMERGENCY_GRANTS: AtomicU64 = AtomicU64::new(0);
@@ -393,6 +403,8 @@ pub struct ResourceBudget {
     v8_wasm_code: AtomicU64,
     /// Heap headroom a refused grow step exposes per isolate.
     heap_emergency_headroom: AtomicU64,
+    /// The embedder's heap limit for each isolate; `0` for none.
+    isolate_heap_limit: AtomicU64,
     /// Emergency headroom currently exposed, over all stopping isolates. Not
     /// a charge: the budget is exhausted when it is used.
     v8_heap_emergency: AtomicU64,
@@ -509,6 +521,7 @@ impl ResourceBudget {
             v8_wasm_memory: AtomicU64::new(0),
             v8_wasm_code: AtomicU64::new(0),
             heap_emergency_headroom: AtomicU64::new(DEFAULT_HEAP_EMERGENCY_HEADROOM),
+            isolate_heap_limit: AtomicU64::new(0),
             v8_heap_emergency: AtomicU64::new(0),
             v8_heap_lease: AtomicU64::new(0),
             live_isolates: AtomicUsize::new(0),
@@ -532,6 +545,7 @@ impl ResourceBudget {
             v8_wasm_memory: AtomicU64::new(0),
             v8_wasm_code: AtomicU64::new(0),
             heap_emergency_headroom: AtomicU64::new(DEFAULT_HEAP_EMERGENCY_HEADROOM),
+            isolate_heap_limit: AtomicU64::new(0),
             v8_heap_emergency: AtomicU64::new(0),
             v8_heap_lease: AtomicU64::new(0),
             live_isolates: AtomicUsize::new(0),
@@ -778,6 +792,22 @@ impl ResourceBudget {
         self.heap_emergency_headroom.store(bytes, Ordering::Release);
     }
 
+    /// The most old-generation heap an isolate created from now on can have,
+    /// at most [`MAX_ISOLATE_HEAP`] (see [`Self::set_isolate_heap_limit`]).
+    pub fn isolate_heap_limit(&self) -> u64 {
+        match self.isolate_heap_limit.load(Ordering::Acquire) {
+            0 => MAX_ISOLATE_HEAP,
+            bytes => bytes.min(MAX_ISOLATE_HEAP),
+        }
+    }
+
+    /// Limits the old-generation heap of each isolate created after this call,
+    /// also under an unlimited budget. An isolate whose guest asks for no size
+    /// gets this one; `0` leaves the size to the guest and V8.
+    pub fn set_isolate_heap_limit(&self, bytes: u64) {
+        self.isolate_heap_limit.store(bytes, Ordering::Release);
+    }
+
     /// Records headroom exposed to a stopping isolate.
     fn expose_heap_emergency(&self, bytes: u64) {
         self.v8_heap_emergency.fetch_add(bytes, Ordering::AcqRel);
@@ -859,12 +889,18 @@ impl ResourceBudget {
     /// Clamp requested heap constraints to fit the remaining budget, applying
     /// the default old-generation ceiling and per-isolate overhead. Returns
     /// `None` if not even the minimum viable ceiling fits. Under an unlimited
-    /// budget the request passes through unchanged and uncharged.
+    /// budget only the limit for each isolate applies, and nothing is charged.
     fn plan_heap_reservation(&self, req: RequestedHeap) -> Option<HeapReservation> {
+        let isolate_limit = self.isolate_heap_limit();
         if self.is_unlimited() {
+            // `0`: the guest asks for no size and the embedder sets none.
+            let requested = match req.max_old {
+                0 => self.isolate_heap_limit.load(Ordering::Acquire),
+                bytes => u64::from(bytes),
+            };
             return Some(HeapReservation {
                 max_young: req.max_young,
-                max_old: req.max_old,
+                max_old: requested.min(isolate_limit) as u32,
                 code_range: req.code_range,
                 ceiling_bytes: 0,
                 clamped: false,
@@ -891,7 +927,7 @@ impl ResourceBudget {
         } else {
             DEFAULT_INITIAL_ISOLATE_HEAP
         };
-        let old = requested_old.min(old_available);
+        let old = requested_old.min(old_available).min(isolate_limit);
         if old == 0 {
             return None;
         }
@@ -908,6 +944,10 @@ impl ResourceBudget {
 
 /// Per-V8-env heap-growth tracker shared with the host-owned near-heap-limit
 /// callback.
+///
+/// Under a budget the heap starts small and grows in charged steps, up to
+/// `max_old`. Without one ([`Self::fixed`]) V8 has its whole limit from the
+/// start, so reaching it stops the isolate.
 ///
 /// Boxed at env creation and handed to the bridge as an opaque pointer; the
 /// owning [`crate::env::NapiEnv`] reclaims it at env teardown, after the
@@ -933,16 +973,44 @@ pub(crate) struct EnvHeapCharge {
     /// Headroom lent to V8, uncharged, for an allocation that may be pending
     /// (see [`napi_host_near_heap_limit_grant`]); `0` when none is out.
     pub(crate) lease: AtomicU64,
+    /// The most `charged_limit` can become; `None` when the heap cannot grow.
+    pub(crate) max_old: Option<u64>,
+}
+
+/// What refused an isolate more heap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeapRefusal {
+    /// The limit of the isolate itself.
+    Isolate,
+    Budget,
 }
 
 impl EnvHeapCharge {
+    /// The tracker of a heap that starts at `old_limit`, which the budget
+    /// paid for, and grows at the budget's expense.
     pub(crate) fn new(
         budget: Arc<ResourceBudget>,
         env: usize,
         host_stopped: Arc<AtomicBool>,
         old_limit: u64,
     ) -> Self {
+        let max_old = budget.isolate_heap_limit();
         Self {
+            max_old: Some(max_old),
+            ..Self::fixed(budget, env, host_stopped, old_limit)
+        }
+    }
+
+    /// The tracker of a heap that keeps the limit V8 has for it, for which
+    /// nothing is charged. `old_limit` is `0` until V8 first tells it.
+    pub(crate) fn fixed(
+        budget: Arc<ResourceBudget>,
+        env: usize,
+        host_stopped: Arc<AtomicBool>,
+        old_limit: u64,
+    ) -> Self {
+        Self {
+            max_old: None,
             budget,
             env,
             host_stopped,
@@ -954,10 +1022,40 @@ impl EnvHeapCharge {
         }
     }
 
-    /// Stops the isolate's application for good: the budget refused its
-    /// heap. Sticky, so the env's release runs no guest code either.
-    fn deny(&self) {
-        self.host_stopped.store(true, Ordering::Release);
+    /// The most the isolate can have, when `charged` is its limit now.
+    fn limit(&self, charged: u64) -> u64 {
+        self.max_old.unwrap_or(charged)
+    }
+
+    /// Charges `bytes` of growth past a limit of `charged`. Fails when the
+    /// isolate's own limit or the budget refuses.
+    fn try_grow(&self, charged: u64, bytes: u64) -> Result<(), HeapRefusal> {
+        let limit = self.limit(charged);
+        if charged.saturating_add(bytes) <= limit {
+            return self
+                .budget
+                .try_charge(Pool::V8HeapReserved, bytes)
+                .map_err(|_| HeapRefusal::Budget);
+        }
+        // Said once: an isolate that is stopping can still ask.
+        if self.emergency_exposed.load(Ordering::Acquire) == 0 {
+            let _ = writeln!(
+                std::io::stderr(),
+                "[napi] JavaScript heap out of memory: an environment reached its limit \
+                 of {} MiB and is stopped",
+                limit / MIB
+            );
+        }
+        Err(HeapRefusal::Isolate)
+    }
+
+    /// Stops JavaScript for good: the isolate's at its own limit, and the
+    /// whole application's when the budget refused. Sticky, so the env's
+    /// release runs no guest code either.
+    fn deny(&self, refusal: HeapRefusal) {
+        if refusal == HeapRefusal::Budget {
+            self.host_stopped.store(true, Ordering::Release);
+        }
         if self.env != 0 {
             unsafe {
                 crate::snapi::snapi_bridge_unofficial_stop_execution(
@@ -1030,11 +1128,12 @@ impl EnvHeapCharge {
 ///   heap really uses and lowers V8's limit back to what the budget paid for
 ///   ([`napi_host_heap_reconcile`]). The next return from JavaScript does the
 ///   same if the interrupt did not run.
-/// * If the budget refuses, the callback stops the application (sticky) and
+/// * If the budget or the isolate's own limit ([`EnvHeapCharge::max_old`])
+///   refuses, the callback stops the application or the isolate (sticky) and
 ///   exposes, once, the pre-charged unwind slack plus the budget's emergency
 ///   headroom ([`DEFAULT_HEAP_EMERGENCY_HEADROOM`], or the overshoot if
 ///   larger), so the failed allocation completes while termination lands.
-///   After that it can only nudge the limit by a page, which keeps V8's
+///   After that a budget can only nudge the limit by a page, which keeps V8's
 ///   ineffective-mark-compact check from aborting.
 ///
 /// The budget is atomic, so this is safe concurrently with charges on other
@@ -1085,10 +1184,22 @@ unsafe fn near_heap_limit_grant(
     // SAFETY: see the function's safety contract.
     let tracker = unsafe { &*(data as *const EnvHeapCharge) };
     let committed = committed_old_generation as u64;
-    let charged = tracker.charged_limit.load(Ordering::Acquire);
+    let mut charged = tracker.charged_limit.load(Ordering::Acquire);
+    if charged == 0 {
+        // The first call for a fixed heap: V8 still has the limit it began with.
+        charged = current_limit as u64;
+        tracker.charged_limit.store(charged, Ordering::Release);
+    }
     let overshoot = committed.saturating_sub(charged);
-    let grant = overshoot.saturating_add(DEFAULT_HEAP_GROW_STEP);
-    let answer = match tracker.budget.try_charge(Pool::V8HeapReserved, grant) {
+    // At the isolate's own limit only headroom is lent. V8 also asks before a
+    // collection that can free enough, or when it was no heap object that did
+    // not fit (an ArrayBuffer's memory), so the reconcile decides.
+    let room = tracker.limit(charged).saturating_sub(charged);
+    let grant = overshoot
+        .saturating_add(DEFAULT_HEAP_GROW_STEP)
+        .min(room)
+        .max(overshoot);
+    let answer = match tracker.try_grow(charged, grant) {
         Ok(()) => {
             tracker.granted.fetch_add(grant, Ordering::AcqRel);
             let paid = charged.saturating_add(grant);
@@ -1117,11 +1228,22 @@ unsafe fn near_heap_limit_grant(
             }
             usize::try_from(answer).unwrap_or(usize::MAX)
         }
-        Err(_) => {
-            tracker.deny();
+        Err(refusal) => {
+            tracker.deny(refusal);
             tracker
                 .expose_emergency(current_limit, overshoot)
                 .unwrap_or_else(|| {
+                    // No budget is at stake at the isolate's own limit, and
+                    // V8 aborts if this is too little: give a builtin that is
+                    // still running what one more allocation can take.
+                    if refusal == HeapRefusal::Isolate {
+                        let needed = committed
+                            .saturating_add(young_large_objects as u64)
+                            .saturating_add(tracker.budget.heap_emergency_headroom());
+                        return usize::try_from(needed)
+                            .unwrap_or(usize::MAX)
+                            .max(current_limit.saturating_add(HEAP_PAGE));
+                    }
                     // The stopping isolate went past the headroom before
                     // reaching an interrupt check. Nothing more can be
                     // granted safely.
@@ -1189,16 +1311,16 @@ unsafe fn heap_reconcile(
     }
     let charged = tracker.charged_limit.load(Ordering::Acquire);
     let in_use = (committed_old_generation as u64).saturating_add(young_large_objects as u64);
-    let floor = (used as u64).saturating_add(used as u64 / 4);
+    // Past the isolate's own limit V8's minimum is not a reason to stop: what
+    // the heap uses is.
+    let floor = (used as u64)
+        .saturating_add(used as u64 / 4)
+        .min(tracker.limit(charged));
     let target = in_use.max(floor).max(charged);
     let growth = target - charged;
-    if tracker
-        .budget
-        .try_charge(Pool::V8HeapReserved, growth)
-        .is_err()
-    {
+    if let Err(refusal) = tracker.try_grow(charged, growth) {
         // The lent headroom stays: the isolate is stopping on it.
-        tracker.deny();
+        tracker.deny(refusal);
         let current = tracker.old_limit.load(Ordering::Acquire);
         let exposed = current.saturating_sub(charged);
         if tracker
@@ -2052,6 +2174,62 @@ mod tests {
         let usage = budget.snapshot();
         assert_eq!(usage.v8_heap_reserved, 0);
         assert_eq!(usage.v8_heap_emergency, 0);
+    }
+
+    #[test]
+    fn the_isolate_limit_bounds_reservations_and_growth() {
+        let ask = |budget: &Arc<ResourceBudget>, max_old| {
+            let request = RequestedHeap {
+                max_old,
+                ..Default::default()
+            };
+            budget.try_reserve_env(request, None).unwrap().max_old
+        };
+        // Without a budget: V8's own size, unless the guest or the embedder
+        // sets one.
+        let budget = ResourceBudget::unlimited();
+        assert_eq!(ask(&budget, 0), 0);
+        assert_eq!(ask(&budget, 100), 100);
+        assert_eq!(u64::from(ask(&budget, u32::MAX)), MAX_ISOLATE_HEAP);
+        budget.set_isolate_heap_limit(512 * MIB);
+        assert_eq!(u64::from(ask(&budget, 0)), 512 * MIB);
+        assert_eq!(u64::from(ask(&budget, u32::MAX)), 512 * MIB);
+        budget.set_isolate_heap_limit(u64::MAX);
+        assert_eq!(budget.isolate_heap_limit(), MAX_ISOLATE_HEAP);
+
+        // A budget with more left than one isolate can have.
+        let budget = ResourceBudget::with_memory_limit(16 << 30);
+        assert_eq!(u64::from(ask(&budget, u32::MAX)), MAX_ISOLATE_HEAP);
+        let host_stopped = Arc::new(AtomicBool::new(false));
+        let limit = (MAX_ISOLATE_HEAP - DEFAULT_HEAP_GROW_STEP) as usize;
+        let ptr = Box::into_raw(Box::new(EnvHeapCharge::new(
+            Arc::clone(&budget),
+            0,
+            Arc::clone(&host_stopped),
+            limit as u64,
+        )));
+        let data = ptr as *const c_void;
+        let reserved = budget.snapshot().v8_heap_reserved;
+        grant(data, limit, limit);
+        assert!(!host_stopped.load(Ordering::Acquire));
+        let full = MAX_ISOLATE_HEAP as usize;
+        // At the limit the isolate borrows, and only what it uses past the
+        // limit stops it.
+        assert_eq!(
+            budget.snapshot().v8_heap_reserved,
+            reserved + DEFAULT_HEAP_GROW_STEP
+        );
+        grant(data, full, full);
+        assert!(budget.snapshot().v8_heap_lease > 0);
+        assert_eq!(budget.snapshot().v8_heap_emergency, 0);
+        grant(data, full, full + 1);
+        // Only the isolate stops: the budget still has room.
+        assert!(budget.snapshot().v8_heap_emergency > 0);
+        assert!(!host_stopped.load(Ordering::Acquire));
+        // While it stops, each call makes room for one more allocation.
+        let (answer, _) = grant(data, 2 * full, 2 * full);
+        assert_eq!(answer, 2 * full + DEFAULT_HEAP_EMERGENCY_HEADROOM as usize);
+        drop(unsafe { Box::from_raw(ptr) });
     }
 
     #[test]

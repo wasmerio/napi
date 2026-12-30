@@ -141,9 +141,9 @@ A separate engine/provider follow-up should cover:
    finalization, and no inherited or Proxy-forwarded brand lookup.
 2. Unwrapping only that brand inside the direct/indirect eval engine path,
    preserving its caller frame, lexical scope, strictness, and eval mode.
-3. Receiving-realm dynamic-code-generation policy. QuickJS currently ignores
-   `create_realm`'s code-generation flags, so equivalent policy enforcement
-   needs engine support too; it must not silently claim V8's restriction.
+3. Receiving-realm dynamic-code-generation policy. QuickJS refuses
+   `create_realm`'s code-generation restrictions, so equivalent policy
+   enforcement needs engine support too.
 4. A deliberate Function-constructor contract, including its ordinary argument
    coercion, with no stronger guarantee than is implemented.
 5. Forgery, prototype mutation, proxies, cross-realm scope/policy, termination,

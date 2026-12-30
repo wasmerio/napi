@@ -9,7 +9,7 @@
 
 #![allow(dead_code)]
 
-use std::sync::mpsc::Sender;
+use std::{process::Command, sync::mpsc::Sender};
 
 use wasmer_engine::{
     AsStoreMut, Engine, Function, Imports, Instance, Memory, MemoryType, Module, RuntimeError,
@@ -49,6 +49,45 @@ pub const NAPI_PENDING_EXCEPTION: i32 = 10;
 /// The `data` argument passed by the guest's `interrupt` export.
 pub const INTERRUPT_DATA: i32 = 777;
 
+/// What [`Guest::fill`] creates.
+#[derive(Clone, Copy, Debug)]
+pub enum Fill {
+    Array,
+    Utf8,
+    Latin1,
+    Utf16,
+    BigIntWords,
+    /// `unofficial_napi_preview_entries` of the last script result.
+    PreviewEntries,
+    /// `napi_create_object`; the size does not matter.
+    Object,
+    /// `node_api_create_sharedarraybuffer`.
+    Shared,
+}
+
+/// Runs `guests` in a child process, as the test `test` of this binary, and
+/// returns what it wrote to its standard error. `None` in the child. For tests
+/// whose failure ends the process.
+pub fn in_child(test: &str, guests: impl FnOnce()) -> Option<String> {
+    const CHILD: &str = "NAPI_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        guests();
+        return None;
+    }
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .expect("the child process starts");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        output.status.success(),
+        "the host process ended with {}: {stderr}",
+        output.status
+    );
+    Some(stderr)
+}
+
 /// Where [`Guest::eval`] and friends place script text in guest memory.
 const SOURCE_PTR: u32 = 4096;
 
@@ -82,6 +121,22 @@ const WAT: &str = r#"(module
     (func $clone (param i32 i32 i32 i32) (result i32)))
   (import "napi" "napi_create_array_with_length"
     (func $array (param i32 i32 i32) (result i32)))
+  (import "napi" "napi_create_string_latin1"
+    (func $create_latin1 (param i32 i32 i32 i32) (result i32)))
+  (import "napi" "napi_create_string_utf16"
+    (func $create_utf16 (param i32 i32 i32 i32) (result i32)))
+  (import "napi" "node_api_create_sharedarraybuffer"
+    (func $create_shared (param i32 i32 i32 i32) (result i32)))
+  (import "napi" "napi_get_value_string_utf8"
+    (func $get_utf8 (param i32 i32 i32 i32 i32) (result i32)))
+  (import "napi" "napi_get_and_clear_last_exception"
+    (func $clear_exception (param i32 i32) (result i32)))
+  (import "napi" "napi_create_bigint_words"
+    (func $create_bigint_words (param i32 i32 i32 i32 i32) (result i32)))
+  (import "napi_extension_wasmer_v0" "unofficial_napi_preview_entries"
+    (func $preview_entries (param i32 i32 i32 i32) (result i32)))
+  (import "napi" "napi_adjust_external_memory"
+    (func $adjust_external_memory (param i32 i64 i32) (result i32)))
   (import "napi" "napi_set_element" (func $set_element (param i32 i32 i32 i32) (result i32)))
   (import "napi_extension_wasmer_v0" "unofficial_napi_message_create"
     (func $message_create (param i32 i32 i32) (result i32)))
@@ -291,6 +346,53 @@ const WAT: &str = r#"(module
     (if (call $get_global (global.get $env) (i32.const 48)) (then unreachable))
     (call $set_named_property (global.get $env) (i32.load (i32.const 48))
       (i32.const 304) (i32.load (i32.const 40))))
+  ;; The array goes where a taken value does, for `install`.
+  (func (export "array") (param $length i32) (result i32)
+    (call $array (global.get $env) (local.get $length) (i32.const 40)))
+  ;; Creates values and keeps their handles. Makes some more calls after one
+  ;; that fails, and returns the first status that is not napi_ok. Text and
+  ;; words come from the memory past the first two pages.
+  (func (export "fill") (param $kind i32) (param $size i32) (param $count i32) (result i32)
+    (local $status i32) (local $first i32)
+    (loop $next
+      (local.set $status (call $create_one (local.get $kind) (local.get $size)))
+      (if (i32.and (i32.eqz (local.get $first)) (i32.ne (local.get $status) (i32.const 0)))
+        (then
+          (local.set $first (local.get $status))
+          (local.set $count (i32.const 20))))
+      (br_if $next (local.tee $count (i32.sub (local.get $count) (i32.const 1)))))
+    (local.get $first))
+  (func $create_one (param $kind i32) (param $size i32) (result i32)
+    (block $shared (block $object (block $entries (block $bigint (block $utf16 (block $latin1 (block $utf8 (block $array
+      (br_table $array $utf8 $latin1 $utf16 $bigint $entries $object $shared (local.get $kind)))
+      (return (call $array (global.get $env) (local.get $size) (i32.const 344))))
+      (return (call $create_string (global.get $env) (i32.const 0x20000) (local.get $size)
+        (i32.const 344))))
+      (return (call $create_latin1 (global.get $env) (i32.const 0x20000) (local.get $size)
+        (i32.const 344))))
+      (return (call $create_utf16 (global.get $env) (i32.const 0x20000) (local.get $size)
+        (i32.const 344))))
+      (return (call $create_bigint_words (global.get $env) (i32.const 0) (local.get $size)
+        (i32.const 0x20000) (i32.const 344))))
+      ;; Of the last script result.
+      (return (call $preview_entries (global.get $env) (i32.load (i32.const 32)) (i32.const 344)
+        (i32.const 348))))
+    (return (call $create_object (global.get $env) (i32.const 344))))
+    (call $create_shared (global.get $env) (local.get $size) (i32.const 0) (i32.const 344)))
+  (func (export "clear_exception") (result i32)
+    (call $clear_exception (global.get $env) (i32.const 344)))
+  (func (export "last_value") (result i32) (i32.load (i32.const 32)))
+  (func (export "string_length") (param $string i32) (result i32)
+    (call $get_utf8 (global.get $env) (local.get $string) (i32.const 0) (i32.const 0)
+      (i32.const 344)))
+  ;; The total, or the negated status.
+  (func (export "adjust_external_memory") (param $change i64) (result i64)
+    (local $status i32)
+    (local.set $status
+      (call $adjust_external_memory (global.get $env) (local.get $change) (i32.const 320)))
+    (if (local.get $status)
+      (then (return (i64.sub (i64.const 0) (i64.extend_i32_u (local.get $status))))))
+    (i64.load (i32.const 320)))
   (func (export "drop") (param $token i32) (call $message_drop (local.get $token)))
 
   (func (export "undefined_in") (param $env i32) (result i32)
@@ -642,6 +744,54 @@ impl Guest {
     /// Stores the last taken or cloned value as `globalThis.shared`.
     pub fn install(&mut self) -> i32 {
         self.call0("install")
+    }
+
+    /// `napi_create_array_with_length`; returns its status. The array takes
+    /// the place of a taken value.
+    pub fn array(&mut self, length: u32) -> i32 {
+        self.call1("array", length as i32)
+    }
+
+    /// Has the guest create and keep `count` values of `size`, and go on for
+    /// 20 calls once one fails; returns the first status that is not `napi_ok`.
+    pub fn fill(&mut self, kind: Fill, size: u32, count: u32) -> i32 {
+        const DATA: u64 = 0x20000;
+        let bytes = vec![b'x'; 8 << 20];
+        let end = DATA + bytes.len() as u64;
+        let missing = end.saturating_sub(self.memory_size()).div_ceil(65536);
+        self.memory.grow(&mut self.store, missing as u32).unwrap();
+        self.memory.view(&self.store).write(DATA, &bytes).unwrap();
+        self.function::<(i32, i32, i32), i32>("fill")
+            .call(&mut self.store, kind as i32, size as i32, count as i32)
+            .unwrap_or_else(|err| panic!("guest call fill trapped: {err}"))
+    }
+
+    /// The handle of the last script's result, which stays open.
+    pub fn last_value(&mut self) -> i32 {
+        self.call0("last_value")
+    }
+
+    /// `napi_get_and_clear_last_exception`; returns its status.
+    pub fn clear_exception(&mut self) -> i32 {
+        self.call0("clear_exception")
+    }
+
+    /// `napi_get_value_string_utf8` without a buffer; returns its status.
+    pub fn string_length(&mut self, string: i32) -> i32 {
+        self.call1("string_length", string)
+    }
+
+    /// `napi_adjust_external_memory`; returns the new total, or the status.
+    pub fn adjust_external_memory(&mut self, change: i64) -> Result<i64, i32> {
+        let total = self
+            .function::<i64, i64>("adjust_external_memory")
+            .call(&mut self.store, change)
+            .unwrap_or_else(|err| panic!("guest call adjust_external_memory trapped: {err}"));
+        if total < 0 {
+            Err(-total as i32)
+        } else {
+            Ok(total)
+        }
     }
 
     pub fn install_serdes(&mut self) -> i32 {

@@ -27,7 +27,7 @@ int main(void) {
                   "get_node_version: expected non-NULL release string");
   }
 
-  // napi_fatal_error is intentionally not called because it aborts the process.
+  // napi_fatal_error is intentionally not called because it ends this program.
   // Just verify we can reference the function (linkability check).
   // The test succeeds if we get here without errors.
 

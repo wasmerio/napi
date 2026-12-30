@@ -2733,6 +2733,13 @@ napi_status NapiV8CollectGarbageIfOverHeapLimit(
   return napi_ok;
 }
 
+napi_status NapiV8StopExecution(napi_env env) {
+  if (env != nullptr && env->agent != nullptr) {
+    env->agent->stopped.store(true, std::memory_order_release);
+  }
+  return unofficial_napi_terminate_execution(env);
+}
+
 // This part of cancellation neither enters JavaScript nor calls the waker.
 napi_status NapiV8ClearTermination(napi_env env) {
   if (env == nullptr || env->isolate == nullptr) return napi_invalid_arg;
@@ -3171,6 +3178,7 @@ napi_status NAPI_CDECL unofficial_napi_create_uninitialized_arraybuffer(
   if (length == 0) {
     return napi_create_arraybuffer(env, 0, nullptr, result);
   }
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
 
   void* data = zero_fill ? std::calloc(length, 1) : std::malloc(length);
   if (data == nullptr) return napi_generic_failure;
@@ -3576,6 +3584,8 @@ napi_status NAPI_CDECL unofficial_napi_preview_entries(napi_env env,
     return napi_invalid_arg;
   }
 
+  // How many entries there are is not known yet.
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, SIZE_MAX);
   v8::Local<v8::Value> raw = napi_v8_unwrap_value(value);
   if (raw.IsEmpty() || !raw->IsObject()) return napi_invalid_arg;
 
@@ -3598,6 +3608,7 @@ napi_status GetCallSitesImpl(napi_env env,
                              napi_value* callsites_out) {
   if (env == nullptr || env->isolate == nullptr || callsites_out == nullptr) return napi_invalid_arg;
   if (frames < 1 || frames > 200) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
 
   v8::Isolate* isolate = env->isolate;
   v8::EscapableHandleScope scope(isolate);
@@ -3741,12 +3752,17 @@ napi_status NAPI_CDECL unofficial_napi_get_own_non_index_properties(
   v8::Local<v8::Value> raw = napi_v8_unwrap_value(value);
   if (raw.IsEmpty() || !raw->IsObject()) return napi_object_expected;
 
+  // The bits of napi_key_filter are V8's. V8 has another one, for the private names only.
+  constexpr uint32_t kKeyFilterBits = v8::ONLY_WRITABLE | v8::ONLY_ENUMERABLE |
+                                      v8::ONLY_CONFIGURABLE | v8::SKIP_STRINGS |
+                                      v8::SKIP_SYMBOLS;
+
   v8::TryCatch try_catch(env->isolate);
   v8::Local<v8::Array> properties;
   if (!raw.As<v8::Object>()
            ->GetPropertyNames(env->context(),
                               v8::KeyCollectionMode::kOwnOnly,
-                              static_cast<v8::PropertyFilter>(filter_bits),
+                              static_cast<v8::PropertyFilter>(filter_bits & kKeyFilterBits),
                               v8::IndexFilter::kSkipIndices)
            .ToLocal(&properties)) {
     if (try_catch.HasTerminated()) return napi_v8_fail_terminating(env);
@@ -4012,6 +4028,7 @@ napi_status NAPI_CDECL unofficial_napi_define_lazy_data_properties(
   }
   v8::Local<v8::Object> target = raw_object.As<v8::Object>();
   for (const auto& key : keys) {
+    NAPI_V8_RETURN_IF_STOPPED(env);
     if (!target
              ->SetLazyDataProperty(context, key, LazyDataPropertyGetter, definition,
                                    static_cast<v8::PropertyAttribute>(flags))
@@ -4352,6 +4369,7 @@ napi_status NAPI_CDECL unofficial_napi_notify_datetime_configuration_change(napi
 napi_status NAPI_CDECL unofficial_napi_create_serdes_binding(napi_env env,
                                                              napi_value* result_out) {
   if (env == nullptr || env->isolate == nullptr || result_out == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
 
   v8::Isolate* isolate = env->isolate;
   // The binding is returned past this scope: escaped, it lives in the

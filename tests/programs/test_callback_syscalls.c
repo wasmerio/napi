@@ -3,6 +3,8 @@
 // JavaScript frames between the guest and its caller, so the callback has to
 // run to its end where it is, waits included.
 
+// `clock_gettime` and `nanosleep`, which `-std=c11` alone hides.
+#define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>

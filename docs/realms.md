@@ -27,7 +27,7 @@
   creation and `unofficial_napi_bytecode_open`. A NULL realm there means the
   env's own, also while another realm is current.
 - **The host installs extensions explicitly.** Enter the target realm before
-  calling `napi_temporal_install(env)` or `napi_webassembly_install(env)`.
+  calling `unofficial_napi_temporal_install(env)` or `napi_webassembly_install(env)`.
   Creating a realm leaves its built-ins alone. See [Temporal](temporal.md)
   and [WebAssembly](webassembly.md).
 - **Hooks, instance data and cleanup hooks stay on the env.** A hook fires
@@ -74,22 +74,28 @@ napi_status unofficial_napi_compile_function(napi_env env, unofficial_napi_realm
   - A sandbox belongs to at most one realm. The env's own global may still be
     one.
   - Options: sandbox, name, origin, host-defined option id, the two
-    code-generation flags and an own microtask queue. Each provider honors
-    only some of them, and accepts and ignores the rest:
+    code-generation flags and an own microtask queue. A provider that cannot
+    enforce a code-generation restriction refuses the realm with
+    `napi_generic_failure`; it accepts and ignores the other options it does
+    not honor:
 
     | Option | V8 | QuickJS | host-JS |
     |---|---|---|---|
     | `sandbox_or_null` | yes | yes | yes |
     | `host_defined_option_id` | yes | yes | no |
-    | `allow_code_gen_strings` | yes | no | no |
+    | `allow_code_gen_strings` false | yes | refused | refused |
     | `own_microtask_queue` | yes | no | no |
-    | `allow_code_gen_wasm` | yes | no | no |
+    | `allow_code_gen_wasm` false | yes | refused | refused |
     | `name`, `origin` | no | no | no |
+
+    `name`, `origin`, `host_defined_option_id` and `own_microtask_queue` are
+    hints: a provider may start or stop using them, and none restricts code.
 
     With `allow_code_gen_strings` false, V8 makes `eval` and the `Function`
     constructors throw an `EvalError` in the realm. With `allow_code_gen_wasm`
-    false, compiling WebAssembly there throws a `WebAssembly.CompileError`
-    (QuickJS has no WebAssembly). An env whose embedder chose
+    false, compiling WebAssembly there throws a `WebAssembly.CompileError`. The
+    deprecated `contextify_make_context` still returns `napi_ok` for a
+    restriction that QuickJS and host-JS ignore. An env whose embedder chose
     `WasmPolicy::Restricted` has no `WebAssembly` global in any realm and
     refuses wasm code generation in all of them, whatever the option says.
 - **`get_realm`** returns NULL for any object that isn't a realm's global or
@@ -136,8 +142,8 @@ napi_status unofficial_napi_compile_function(napi_env env, unofficial_napi_realm
 Code written against `main`, EdgeJS's included, builds and runs unchanged,
 from source or as a binary. The API it uses is marked deprecated in
 `unofficial_napi.h` (`UNOFFICIAL_NAPI_DEPRECATED`; define
-`UNOFFICIAL_NAPI_NO_DEPRECATION_WARNINGS` to silence it) and is removed in a
-future major release. It is a thin layer over realms, the same for V8 and
+`UNOFFICIAL_NAPI_NO_DEPRECATION_WARNINGS` to silence it) but never removed.
+It is a thin layer over realms, the same for V8 and
 QuickJS (`lib/src/napi_compat.cc`), so contextified objects and realms mix:
 `get_realm` finds the realm of a contextified object, and the deprecated
 calls take a realm's global or sandbox.
@@ -414,7 +420,7 @@ between the engines:
   with ECMAScript's rules.
 - **The deprecated API** came back on top of realms, with its structs grown
   at the end instead of changed in place, so that code built against `main`
-  keeps working until a major release removes it.
+  keeps working.
 
 ## Module wrapper ownership
 

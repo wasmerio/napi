@@ -73,7 +73,8 @@ const BUDGETED_ENGINES: &str = "napi-budgeted-tunables";
 ///   on asyncify from inside a callback.
 /// - A process is ended by a fault in its own code, not in a callback: as in
 ///   every N-API embedding, a callback that traps is reported and JavaScript
-///   goes on with `undefined`.
+///   goes on with `undefined`. `napi_fatal_error` ends the process from a
+///   callback, too, except on host JS, where it ends only the callback.
 #[derive(Clone, Debug)]
 pub struct NapiExtension {
     hooks: NapiRuntimeHooks,
@@ -286,6 +287,40 @@ mod tests {
         assert!(provides("env", "uv_cpu_info"));
         assert!(!provides("env", "memory"));
         assert!(!provides("wasi_snapshot_preview1", "fd_write"));
+    }
+
+    #[test]
+    fn an_unknown_import_is_refused_by_name() {
+        for (namespace, name) in [
+            ("napi", "napi_function_of_the_future"),
+            ("napi_extension_wasmer_v0", "unofficial_napi_of_the_future"),
+            ("napi_extension_wasmer_v1", "unofficial_napi_create_env"),
+        ] {
+            let mut store = Store::default();
+            let module = Module::new(
+                &store,
+                format!(
+                    r#"(module
+                        (import "napi" "napi_get_undefined" (func (param i32 i32) (result i32)))
+                        (import "{namespace}" "{name}" (func))
+                        (memory (export "memory") 1))"#
+                ),
+            )
+            .expect("module compiles");
+            let mut imports = Imports::new();
+            let added = NapiExtension::new(NapiCtx::default()).add_imports(
+                &module,
+                &mut store.as_store_mut(),
+                &mut imports,
+            );
+            let error = match added {
+                Err(error) => error.message(),
+                Ok(_) => wasmer_engine::Instance::new(&mut store, &module, &imports)
+                    .expect_err("the module must not link")
+                    .to_string(),
+            };
+            assert!(error.contains(namespace) && error.contains(name), "{error}");
+        }
     }
 
     #[test]

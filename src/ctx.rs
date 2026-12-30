@@ -6,13 +6,14 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use wasmer_engine::{
-    Extern, ExternType, FunctionEnv, Imports, Instance, Module, StoreMut, Table, Value,
+    Extern, ExternType, Function, FunctionEnv, Imports, Instance, Module, StoreMut, Table, Value,
 };
 
 use crate::{
     NAPI_EXTENSION_WASMER_MODULE_NAME, NAPI_EXTENSION_WASMER_MODULE_PREFIX, NAPI_MODULE_NAME,
     NapiEnv, NapiVersion, NapiWasmerExtensionVersion,
     budget::{NapiMemoryAccountant, ResourceBudget},
+    guest::guest_napi_fatal_error,
     guest::imports::{is_known_env_import, is_known_extension_import},
     guest::napi::{is_known_napi_import, register_env_imports, register_napi_imports},
 };
@@ -32,6 +33,16 @@ pub struct NapiLimits {
     /// is terminated instead of aborting the process. `None` uses
     /// [`crate::budget::DEFAULT_HEAP_EMERGENCY_HEADROOM`].
     pub heap_emergency_headroom_bytes: Option<u64>,
+    /// V8 heap (old generation) one environment can have, also without a
+    /// budget. JavaScript in an environment that needs more is stopped for
+    /// good; the context's other environments and the process go on.
+    ///
+    /// `None` leaves the size to the guest, which can ask for one, and
+    /// otherwise to V8: 1400 MiB, or half of the memory the guest reports
+    /// to it. No environment gets more than
+    /// [`crate::budget::MAX_ISOLATE_HEAP`]. The host-JavaScript backend has no
+    /// such limit to set.
+    pub isolate_heap_bytes: Option<u64>,
 }
 
 impl NapiLimits {
@@ -429,6 +440,9 @@ struct NapiSessionInner {
     ctx: Arc<NapiCtxInner>,
     imported_memory_type: Option<wasmer_engine::MemoryType>,
     imported_table_type: Option<wasmer_engine::TableType>,
+    /// The module imports `napi_fatal_error` without the result that `register_napi_imports`
+    /// gives it.
+    void_fatal_error: bool,
     func_env: Mutex<Option<FunctionEnv<NapiEnv>>>,
 }
 
@@ -478,6 +492,14 @@ impl NapiCtxBuilder {
     /// allocations larger than the override abort the process again.
     pub fn heap_emergency_headroom(mut self, bytes: u64) -> Self {
         self.limits.heap_emergency_headroom_bytes = Some(bytes);
+        self
+    }
+
+    /// Sets the V8 heap limit of each environment (see
+    /// [`NapiLimits::isolate_heap_bytes`]), at most
+    /// [`crate::budget::MAX_ISOLATE_HEAP`].
+    pub fn isolate_heap_bytes(mut self, bytes: u64) -> Self {
+        self.limits.isolate_heap_bytes = Some(bytes);
         self
     }
 
@@ -558,6 +580,9 @@ impl NapiCtxBuilder {
         };
         if let Some(bytes) = self.limits.heap_emergency_headroom_bytes {
             budget.set_heap_emergency_headroom(bytes);
+        }
+        if let Some(bytes) = self.limits.isolate_heap_bytes {
+            budget.set_isolate_heap_limit(bytes);
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
         let managed = managed_lane_activator.is_some();
@@ -715,11 +740,18 @@ impl NapiCtx {
             None
         });
 
+        let void_fatal_error = module.imports().any(|import| {
+            import.module() == NAPI_MODULE_NAME
+                && import.name() == "napi_fatal_error"
+                && matches!(import.ty(), ExternType::Function(ty) if ty.results().is_empty())
+        });
+
         Ok(NapiSession {
             inner: Arc::new(NapiSessionInner {
                 ctx: Arc::clone(&self.inner),
                 imported_memory_type,
                 imported_table_type,
+                void_fatal_error,
                 func_env: Mutex::new(None),
             }),
         })
@@ -770,16 +802,14 @@ impl NapiRuntimeHooks {
             return Ok(NapiInstantiationState { session: None });
         }
 
-        if let Some(version) = napi_version
-            && !NapiVersion::V10.is_compatible_with(version)
-        {
-            bail!("unsupported N-API import version: {version:?}");
-        }
-
-        if let Some(version) = napi_extension_version
-            && !NapiWasmerExtensionVersion::V0.is_compatible_with(version)
-        {
-            bail!("unsupported Wasmer N-API extension version: {version:?}");
+        // Another import of the extension's namespace fails to link, which names it.
+        let unknown = module.imports().find(|import| match import.module() {
+            NAPI_MODULE_NAME => !is_known_napi_import(import.name()),
+            NAPI_EXTENSION_WASMER_MODULE_NAME => false,
+            namespace => napi_wasmer_extension_version_from_namespace(namespace).is_some(),
+        });
+        if let Some(import) = unknown {
+            bail!("unknown import `{}`.`{}`", import.module(), import.name());
         }
 
         let session = self.ctx.prepare_module(module)?;
@@ -865,6 +895,11 @@ impl NapiSession {
             *guard = Some(func_env.clone());
         }
         register_napi_imports(store, &func_env, import_object);
+        if self.inner.void_fatal_error {
+            let function =
+                Function::new_typed_with_env(store, &func_env, guest_napi_fatal_error::<()>);
+            import_object.define(NAPI_MODULE_NAME, "napi_fatal_error", function);
+        }
 
         if let Some(memory_type) = self.inner.imported_memory_type {
             let memory = if let Some(existing) = import_object.get_export("env", "memory") {
@@ -975,7 +1010,7 @@ impl NapiSession {
         // the bytes, and the JS bridge copies/aliases them through typed views.
         #[cfg(all(target_arch = "wasm32", feature = "js"))]
         {
-            let malloc = ["unofficial_napi_guest_malloc", "malloc"]
+            let malloc = crate::guest::imports::GUEST_MALLOC
                 .into_iter()
                 .find_map(|name| {
                     instance
