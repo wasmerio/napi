@@ -290,6 +290,40 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_import_is_refused_by_name() {
+        for (namespace, name) in [
+            ("napi", "napi_function_of_the_future"),
+            ("napi_extension_wasmer_v0", "unofficial_napi_of_the_future"),
+            ("napi_extension_wasmer_v1", "unofficial_napi_create_env"),
+        ] {
+            let mut store = Store::default();
+            let module = Module::new(
+                &store,
+                format!(
+                    r#"(module
+                        (import "napi" "napi_get_undefined" (func (param i32 i32) (result i32)))
+                        (import "{namespace}" "{name}" (func))
+                        (memory (export "memory") 1))"#
+                ),
+            )
+            .expect("module compiles");
+            let mut imports = Imports::new();
+            let added = NapiExtension::new(NapiCtx::default()).add_imports(
+                &module,
+                &mut store.as_store_mut(),
+                &mut imports,
+            );
+            let error = match added {
+                Err(error) => error.message(),
+                Ok(_) => wasmer_engine::Instance::new(&mut store, &module, &imports)
+                    .expect_err("the module must not link")
+                    .to_string(),
+            };
+            assert!(error.contains(namespace) && error.contains(name), "{error}");
+        }
+    }
+
+    #[test]
     fn a_module_without_napi_still_gets_the_env_functions_it_imports() {
         let mut store = Store::default();
         let module = Module::new(

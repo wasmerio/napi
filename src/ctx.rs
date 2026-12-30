@@ -770,16 +770,14 @@ impl NapiRuntimeHooks {
             return Ok(NapiInstantiationState { session: None });
         }
 
-        if let Some(version) = napi_version
-            && !NapiVersion::V10.is_compatible_with(version)
-        {
-            bail!("unsupported N-API import version: {version:?}");
-        }
-
-        if let Some(version) = napi_extension_version
-            && !NapiWasmerExtensionVersion::V0.is_compatible_with(version)
-        {
-            bail!("unsupported Wasmer N-API extension version: {version:?}");
+        // Another import of the extension's namespace fails to link, which names it.
+        let unknown = module.imports().find(|import| match import.module() {
+            NAPI_MODULE_NAME => !is_known_napi_import(import.name()),
+            NAPI_EXTENSION_WASMER_MODULE_NAME => false,
+            namespace => napi_wasmer_extension_version_from_namespace(namespace).is_some(),
+        });
+        if let Some(import) = unknown {
+            bail!("unknown import `{}`.`{}`", import.module(), import.name());
         }
 
         let session = self.ctx.prepare_module(module)?;
