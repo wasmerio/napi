@@ -525,9 +525,10 @@ napi_value CallsDuringInstantiation(napi_env env, napi_callback_info info) {
                                                     env, probe->module, nullptr, nullptr, &result)));
   out.push_back("facade " + Outcome(env, unofficial_napi_module_wrap_create_required_module_facade(
                                              env, probe->module, &result)));
-  out.push_back("check " + Outcome(env, unofficial_napi_module_wrap_check_unsettled_top_level_await(
-                                            env, probe->module, true, &settled)) +
-                (settled ? " settled" : " unsettled"));
+  // On its own: the order in which one expression makes the call and reads `settled` is open.
+  const napi_status checked = unofficial_napi_module_wrap_check_unsettled_top_level_await(
+      env, probe->module, true, &settled);
+  out.push_back("check " + Outcome(env, checked) + (settled ? " settled" : " unsettled"));
   out.push_back("namespace " +
                 Outcome(env, unofficial_napi_module_wrap_get_namespace(env, probe->module, &result)));
   return nullptr;

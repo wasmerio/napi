@@ -74,7 +74,7 @@ const BUDGETED_ENGINES: &str = "napi-budgeted-tunables";
 /// - A process is ended by a fault in its own code, not in a callback: as in
 ///   every N-API embedding, a callback that traps is reported and JavaScript
 ///   goes on with `undefined`. `napi_fatal_error` ends the process from a
-///   callback, too.
+///   callback, too, except on host JS, where it ends only the callback.
 #[derive(Clone, Debug)]
 pub struct NapiExtension {
     hooks: NapiRuntimeHooks,
