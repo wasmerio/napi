@@ -132,6 +132,16 @@ static const auto kMaybeTopLevelAwaitErrors = std::array<std::string_view, 2>{
     "missing ) after argument list",
     "SyntaxError: Unexpected"};
 
+// Text copied from a JS string, as a JS string again. False if V8 refuses it:
+// it takes at most kMaxLength bytes, which the text of a string that is not
+// all ASCII can exceed.
+bool StringFromUtf8(v8::Isolate* isolate, const std::string& utf8, v8::Local<v8::String>* out) {
+  return utf8.size() <= static_cast<size_t>(v8::String::kMaxLength) &&
+         v8::String::NewFromUtf8(isolate, utf8.data(), v8::NewStringType::kNormal,
+                                 static_cast<int>(utf8.size()))
+             .ToLocal(out);
+}
+
 bool IsNullish(napi_env env, napi_value value) {
   if (value == nullptr) return true;
   napi_valuetype type = napi_undefined;
@@ -1686,16 +1696,16 @@ bool CopyRecordText(napi_env env, napi_value source_text, napi_value filename,
          ChargedToUtf8String(env, filename, "[eval]", &record->charge, &record->filename_utf8);
 }
 
-std::vector<v8::Local<v8::String>> ToV8Params(v8::Isolate* isolate,
-                                              const std::vector<std::string>& params) {
-  std::vector<v8::Local<v8::String>> out;
-  out.reserve(params.size());
+bool ToV8Params(v8::Isolate* isolate,
+                const std::vector<std::string>& params,
+                std::vector<v8::Local<v8::String>>* out) {
+  out->reserve(params.size());
   for (const auto& param : params) {
-    out.push_back(v8::String::NewFromUtf8(isolate, param.c_str(), v8::NewStringType::kNormal,
-                                          static_cast<int>(param.size()))
-                      .ToLocalChecked());
+    v8::Local<v8::String> name;
+    if (!StringFromUtf8(isolate, param, &name)) return false;
+    out->push_back(name);
   }
-  return out;
+  return true;
 }
 
 v8::ScriptOrigin BytecodeOrigin(v8::Isolate* isolate,
@@ -1729,14 +1739,12 @@ bool CompileBytecodeRecord(napi_env env,
 
   if (rejected_out != nullptr) *rejected_out = false;
 
-  v8::Local<v8::String> code_str =
-      v8::String::NewFromUtf8(isolate, record->source_utf8.c_str(), v8::NewStringType::kNormal,
-                              static_cast<int>(record->source_utf8.size()))
-          .ToLocalChecked();
-  v8::Local<v8::String> filename_str =
-      v8::String::NewFromUtf8(isolate, record->filename_utf8.c_str(), v8::NewStringType::kNormal,
-                              static_cast<int>(record->filename_utf8.size()))
-          .ToLocalChecked();
+  v8::Local<v8::String> code_str;
+  v8::Local<v8::String> filename_str;
+  if (!StringFromUtf8(isolate, record->source_utf8, &code_str) ||
+      !StringFromUtf8(isolate, record->filename_utf8, &filename_str)) {
+    return false;
+  }
 
   v8::ScriptCompiler::CachedData* cached_data = nullptr;
   if (consume) {
@@ -1766,7 +1774,8 @@ bool CompileBytecodeRecord(napi_env env,
       break;
     }
     case unofficial_napi_bytecode_shape_cjs_function: {
-      std::vector<v8::Local<v8::String>> params = ToV8Params(isolate, record->params);
+      std::vector<v8::Local<v8::String>> params;
+      if (!ToV8Params(isolate, record->params, &params)) return false;
       v8::Local<v8::Function> fn;
       if (!v8::ScriptCompiler::CompileFunction(context,
                                                &source_obj,
@@ -2230,14 +2239,12 @@ static napi_status BytecodeCompile(
     if (try_catch.HasCaught() && !try_catch.HasTerminated()) {
       if (can_parse_as_module_out != nullptr && shape != unofficial_napi_bytecode_shape_module &&
           !try_catch.Message().IsEmpty()) {
-        v8::Local<v8::String> code_str =
-            v8::String::NewFromUtf8(isolate, record->source_utf8.c_str(), v8::NewStringType::kNormal,
-                                    static_cast<int>(record->source_utf8.size()))
-                .ToLocalChecked();
-        v8::Local<v8::String> filename_str =
-            v8::String::NewFromUtf8(isolate, record->filename_utf8.c_str(), v8::NewStringType::kNormal,
-                                    static_cast<int>(record->filename_utf8.size()))
-                .ToLocalChecked();
+        v8::Local<v8::String> code_str;
+        v8::Local<v8::String> filename_str;
+        if (!StringFromUtf8(isolate, record->source_utf8, &code_str) ||
+            !StringFromUtf8(isolate, record->filename_utf8, &filename_str)) {
+          return napi_generic_failure;
+        }
         *can_parse_as_module_out = ShouldRetryAsEsm(
             isolate, context, env, try_catch.Message()->Get(), code_str, filename_str);
       }
@@ -2445,13 +2452,12 @@ napi_status NAPI_CDECL unofficial_napi_run_script(
     return napi_invalid_arg;
   }
 
-  v8::Local<v8::String> code =
-      bytecode_record != nullptr
-          ? v8::String::NewFromUtf8(isolate, bytecode_record->source_utf8.c_str(),
-                                    v8::NewStringType::kNormal,
-                                    static_cast<int>(bytecode_record->source_utf8.size()))
-                .ToLocalChecked()
-          : ToV8String(env, source->text, "");
+  v8::Local<v8::String> code;
+  if (bytecode_record == nullptr) {
+    code = ToV8String(env, source->text, "");
+  } else if (!StringFromUtf8(isolate, bytecode_record->source_utf8, &code)) {
+    return napi_generic_failure;
+  }
   v8::Local<v8::String> filename_str = ToV8String(env, filename, "[eval]");
 
   v8::Local<v8::Symbol> host_id_symbol;
@@ -2678,12 +2684,8 @@ napi_status NAPI_CDECL unofficial_napi_compile_function(
   }
 
   if (fn.IsEmpty()) {
-    v8::Local<v8::String> code_str =
-        v8::String::NewFromUtf8(env->isolate,
-                                source_text.c_str(),
-                                v8::NewStringType::kNormal,
-                                static_cast<int>(source_text.size()))
-            .ToLocalChecked();
+    v8::Local<v8::String> code_str;
+    if (!StringFromUtf8(isolate, source_text, &code_str)) return napi_generic_failure;
 
     v8::ScriptCompiler::CachedData* cached_data = nullptr;
     if (bytecode_record != nullptr && !bytecode_record->bytes.empty()) {
@@ -2692,7 +2694,8 @@ napi_status NAPI_CDECL unofficial_napi_compile_function(
           v8::ScriptCompiler::CachedData::BufferNotOwned);
     }
 
-    std::vector<v8::Local<v8::String>> params = ToV8Params(isolate, param_strings);
+    std::vector<v8::Local<v8::String>> params;
+    if (!ToV8Params(isolate, param_strings, &params)) return napi_generic_failure;
 
     v8::ScriptOrigin origin(filename_str,
                             line_offset,
@@ -2838,13 +2841,12 @@ static napi_status CreateSourceTextModule(
   }
 
   v8::Local<v8::String> url_str = ToV8String(env, url, "vm:module");
-  v8::Local<v8::String> source_str =
-      bytecode_record != nullptr
-          ? v8::String::NewFromUtf8(isolate, bytecode_record->source_utf8.c_str(),
-                                    v8::NewStringType::kNormal,
-                                    static_cast<int>(bytecode_record->source_utf8.size()))
-                .ToLocalChecked()
-          : ToV8String(env, source->text, "");
+  v8::Local<v8::String> source_str;
+  if (bytecode_record == nullptr) {
+    source_str = ToV8String(env, source->text, "");
+  } else if (!StringFromUtf8(isolate, bytecode_record->source_utf8, &source_str)) {
+    return napi_generic_failure;
+  }
 
   v8::Local<v8::Symbol> host_id_symbol;
   if (!IsNullish(env, host_defined_option_id)) {
@@ -3087,9 +3089,17 @@ static napi_status MaterializeModuleRequests(
     attribute_names.reserve(request_info.attributes.size());
     attribute_values.reserve(request_info.attributes.size());
     for (const auto& attr : request_info.attributes) {
-      attribute_names.push_back(OneByteString(isolate, attr.key.c_str()));
-      attribute_values.push_back(OneByteString(isolate, attr.value.c_str()));
+      v8::Local<v8::String> key;
+      v8::Local<v8::String> value;
+      if (!StringFromUtf8(isolate, attr.key, &key) ||
+          !StringFromUtf8(isolate, attr.value, &value)) {
+        return napi_generic_failure;
+      }
+      attribute_names.push_back(key);
+      attribute_values.push_back(value);
     }
+    v8::Local<v8::String> specifier;
+    if (!StringFromUtf8(isolate, request_info.specifier, &specifier)) return napi_generic_failure;
     v8::Local<v8::Object> attributes = CreateFrozenNullProtoObject(env, attribute_names, attribute_values);
 
     std::vector<v8::Local<v8::Name>> request_names;
@@ -3097,7 +3107,7 @@ static napi_status MaterializeModuleRequests(
     request_names.reserve(3);
     request_values.reserve(3);
     request_names.push_back(OneByteString(isolate, "specifier"));
-    request_values.push_back(OneByteString(isolate, request_info.specifier.c_str()));
+    request_values.push_back(specifier);
     request_names.push_back(OneByteString(isolate, "attributes"));
     request_values.push_back(attributes);
     request_names.push_back(OneByteString(isolate, "phase"));
