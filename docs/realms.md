@@ -88,6 +88,9 @@ napi_status unofficial_napi_compile_function(napi_env env, unofficial_napi_realm
     | `allow_code_gen_wasm` false | yes | refused | refused |
     | `name`, `origin` | no | no | no |
 
+    `name`, `origin`, `host_defined_option_id` and `own_microtask_queue` are
+    hints: a provider may start or stop using them, and none restricts code.
+
     With `allow_code_gen_strings` false, V8 makes `eval` and the `Function`
     constructors throw an `EvalError` in the realm. With `allow_code_gen_wasm`
     false, compiling WebAssembly there throws a `WebAssembly.CompileError`. The
@@ -139,8 +142,8 @@ napi_status unofficial_napi_compile_function(napi_env env, unofficial_napi_realm
 Code written against `main`, EdgeJS's included, builds and runs unchanged,
 from source or as a binary. The API it uses is marked deprecated in
 `unofficial_napi.h` (`UNOFFICIAL_NAPI_DEPRECATED`; define
-`UNOFFICIAL_NAPI_NO_DEPRECATION_WARNINGS` to silence it) and is removed in a
-future major release. It is a thin layer over realms, the same for V8 and
+`UNOFFICIAL_NAPI_NO_DEPRECATION_WARNINGS` to silence it) but never removed.
+It is a thin layer over realms, the same for V8 and
 QuickJS (`lib/src/napi_compat.cc`), so contextified objects and realms mix:
 `get_realm` finds the realm of a contextified object, and the deprecated
 calls take a realm's global or sandbox.
@@ -417,7 +420,7 @@ between the engines:
   with ECMAScript's rules.
 - **The deprecated API** came back on top of realms, with its structs grown
   at the end instead of changed in place, so that code built against `main`
-  keeps working until a major release removes it.
+  keeps working.
 
 ## Module wrapper ownership
 

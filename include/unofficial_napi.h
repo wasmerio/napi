@@ -5,10 +5,19 @@
 
 #include "js_native_api.h"
 
+// "Unofficial" means that Node does not define these calls, not that they may
+// change: for wasm guests they are part of the stable ABI, as Node-API's own
+// calls are. docs/node-api.md, "The guest ABI", has the rules for all of them.
+//
+// Option structs that start with `size` and `version` grow only at the end,
+// with a new version. `size` is at least that version's size. An unknown
+// version is napi_invalid_arg. Padding and reserved bytes are ignored and
+// never get a meaning. The other structs are final.
+
 // Marks the API kept only for compatibility with code written against
 // version 1 of these extensions: the contextify calls, the context-token
-// hooks and the module options' `context_or_undefined`. It still works and
-// is removed in a future major release. Define
+// hooks and the module options' `context_or_undefined`. Deprecated means that
+// new code should use something else. It is never removed. Define
 // UNOFFICIAL_NAPI_NO_DEPRECATION_WARNINGS to silence the warnings.
 #if defined(UNOFFICIAL_NAPI_NO_DEPRECATION_WARNINGS)
 #define UNOFFICIAL_NAPI_DEPRECATED(message)
@@ -158,7 +167,7 @@ enum { UNOFFICIAL_NAPI_ENV_HOOKS_VERSION = 1 };
 //
 // Deprecated: the context-token callbacks. Use unofficial_napi_create_realm and
 // keep per-realm state keyed by the realm's global instead. They are kept for
-// compatibility and removed in a future major release. A provider that accepts
+// compatibility and never removed. A provider that accepts
 // them (V8) gives every realm a token, an opaque pointer that stays the same
 // for the realm and is not reused while assigned. It calls
 // `context_token_assign_callback(env, token, data)` when the realm is created
@@ -412,6 +421,9 @@ enum { UNOFFICIAL_NAPI_REALM_OPTIONS_VERSION = 1 };
 // - `host_defined_option_id`: V8 and QuickJS.
 // - `own_microtask_queue`: V8 only.
 // - `name` and `origin`: no provider.
+//
+// `name`, `origin`, `host_defined_option_id` and `own_microtask_queue` are
+// hints: a provider may start or stop using them, and none restricts code.
 typedef struct {
   uint32_t size;
   uint32_t version;
@@ -814,6 +826,11 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_configure_near_heap_lim
     unofficial_napi_near_heap_limit_callback callback_or_null,
     void* data,
     size_t restored_heap_limit);
+// Diagnostics. The signatures and layouts of the calls that describe the engine
+// (promise and proxy details, entry previews, call sites, error metadata, the
+// hash seed, heap statistics and snapshots, profiles) are fixed. What they
+// report depends on the engine and its version, and may be zero or empty.
+
 // Unofficial helpers used by util/options parity work in edge.
 // These expose engine-specific data that is not available in the public N-API.
 NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_get_promise_details(napi_env env,
@@ -1401,7 +1418,7 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_compile_function(
 // Deprecated: the contextify calls, which take contextified objects instead of
 // realms. Use unofficial_napi_create_realm, unofficial_napi_run_script and
 // unofficial_napi_compile_function. They are kept for compatibility and
-// removed in a future major release. Each is a thin wrapper over the realm
+// never removed. Each is a thin wrapper over the realm
 // API, so the objects and realms of both mix freely.
 
 // Deprecated: use unofficial_napi_create_realm. An object or function sandbox
@@ -1528,8 +1545,7 @@ typedef struct {
   napi_value wrapper;
   napi_value url;
   // Deprecated: use `realm_or_null`, with unofficial_napi_get_realm on the
-  // contextified object. Kept for compatibility and removed in a future major
-  // release.
+  // contextified object. Kept for compatibility and never removed.
   napi_value context_or_undefined
       UNOFFICIAL_NAPI_DEPRECATED_MEMBER("use realm_or_null");
   union {

@@ -30,8 +30,10 @@ provider's internal `napi_v8_*` / `napi_quickjs_*` functions), so it does
 not end up in the embedder's.
 
 The WASIX host (`build.rs`) keeps them and keeps serving the `napi`
-imports of the same names, so a guest built before its embedder defined
-them still runs. A guest whose embedder defines them no longer imports them.
+imports of the same names (except `napi_fatal_exception` and
+`node_api_create_buffer_from_arraybuffer`, which it never served), so a guest
+built before its embedder defined them still runs. A guest whose embedder
+defines them no longer imports them.
 
 ## Making a Buffer without them
 
@@ -72,3 +74,147 @@ another is refused with `napi_invalid_arg`, so `napi_ok` means the release
 will call this one. The WASIX host runs no guest callback at a release and
 refuses it (`napi_generic_failure`): there, a hook the embedder could not run
 is refused rather than kept.
+
+## The guest ABI
+
+What follows is for WASIX and browser guests, which import N-API from the
+modules `napi`, `napi_extension_wasmer_v0` and `env`. Every import a stable
+release serves is permanent: its name, wasm signature, struct layouts,
+constants and the contract below never change, and it is never removed. That
+includes the `unofficial_*` calls and the deprecated ones. New imports can be
+added. Implementations can change: a call can gain features, get faster or
+stop failing as unsupported.
+
+### Values
+
+- The ABI is wasm32. Pointers, `size_t`, enums and handles (`napi_env`,
+  `napi_value`, `napi_ref`, ...) are `i32`, and handle 0 is NULL. The headers
+  refuse wasm64.
+- A `bool` parameter is an `i32`, true when it is not 0. In memory a `bool` is
+  one byte.
+- A callback is an index into the guest's `__indirect_function_table`.
+
+### Structs
+
+Structs that start with `size` and `version` grow only at the end, with a new
+version. `size` is at least the size of that version. An unknown version is
+`napi_invalid_arg`. Hosts ignore padding and reserved bytes, which never get a
+meaning. `include/unofficial_napi_wasm32_abi.h` has their layouts.
+
+All other structs are final. A larger form needs a new function.
+
+| Struct | Bytes | Fields at |
+|---|---|---|
+| `napi_property_descriptor` | 32 | `utf8name` 0, `name` 4, `method` 8, `getter` 12, `setter` 16, `value` 20, `attributes` 24, `data` 28 |
+| `napi_extended_error_info` | 16 | `error_message` 0, `engine_reserved` 4, `engine_error_code` 8, `error_code` 12 |
+| `napi_node_version` | 16 | `major` 0, `minor` 4, `patch` 8, `release` 12 |
+| `napi_type_tag` | 16 | `lower` 0, `upper` 8 |
+| `unofficial_napi_js_source` | 12 | `kind` 0, `text` 4, `bytecode` 8 |
+| `unofficial_napi_bytecode_open_result` | 8 | `bytecode` 0, `cache_rejected` 4, `can_parse_as_module` 5 |
+| `unofficial_napi_error_metadata` | 28 | `source_line` 0, `script_resource_name` 4, `stderr_line` 8, `thrown_at` 12, `line_number` 16, `start_column` 20, `end_column` 24 |
+| `unofficial_napi_heap_space_statistics` | 96 | `space_name` 0 (64 bytes), `space_size` 64, `space_used_size` 72, `space_available_size` 80, `physical_space_size` 88 |
+| `unofficial_napi_heap_code_statistics` | 32 | four `uint64_t`, in the order of the header |
+| `unofficial_napi_heap_snapshot_options` | 2 | `expose_internals` 0, `expose_numeric_values` 1 |
+
+`unofficial_napi_module_create_result` (12 bytes: `module` 0,
+`module_requests` 4, `has_top_level_await` 8) has the layout that the
+`version` of the create options selects.
+
+### Calls with more to their contract
+
+- **`napi_get_last_error_info`**: the record and its `error_message` belong to
+  the env. Do not free or change them. They are valid until the next N-API
+  call on that env. Hosts return `napi_ok` today without setting `*result`, so
+  set it to NULL first and expect it to stay NULL.
+- **`napi_fatal_error`** never returns to the guest. Its import type is
+  `(i32, i32, i32, i32) -> i32`. The `void` form that `node_api.h` declares
+  does not link today; a host may accept it as well later.
+- **Callbacks a host may not run.** These calls return `napi_ok` whether or
+  not the host will ever run the callback. A host that does not run it today
+  may do so later. Pass a function of the right type and do not rely on it
+  being called.
+
+  | Call | Callback | When it may run |
+  |---|---|---|
+  | `napi_add_env_cleanup_hook` | `(arg: i32) -> ()` | while the env is released, most recent first |
+  | `napi_create_external`, `napi_add_finalizer`, `napi_wrap`, `napi_create_external_arraybuffer`, `napi_create_external_buffer` | `(env: i32, data: i32, hint: i32) -> ()` | at most once, after the value was collected or while the env is released |
+  | `napi_set_instance_data` | `(env: i32, data: i32, hint: i32) -> ()` | at most once, while the env is released |
+  | `unofficial_napi_configure_near_heap_limit_callback` | `(env: i32, data: i32, current: i32, initial: i32) -> i32` | when the heap is nearly full |
+
+  A callback runs on the env's thread, inside an N-API call or once the guest
+  has returned.
+  `unofficial_napi_set_env_cleanup_callback` is different: `napi_ok` means that
+  the callback will run, and hosts that cannot run it return
+  `napi_generic_failure`.
+- **`napi_get_version` and `napi_get_node_version`**: the values can rise. The
+  version record belongs to the host and is valid as long as the env.
+- **`node_api_set_prototype`, `node_api_is_sharedarraybuffer` and
+  `node_api_create_sharedarraybuffer`** are experimental in Node. The
+  signatures here are permanent, even if Node changes its own.
+- **Diagnostics** (`unofficial_napi_get_heap_*`, `take_heap_snapshot`,
+  `profile_*`, `get_promise_details`, `get_proxy_details`, `preview_entries`,
+  `get_call_sites`, `get_error_metadata`, `get_hash_seed`): only signatures and
+  layouts are permanent. The values depend on the engine and may be zero or
+  empty.
+- **Deprecated** means "use something else in new code", never "will be
+  removed".
+
+### `env` helpers
+
+Stable as well, the C++-mangled name included:
+
+| Import | Type |
+|---|---|
+| `uv_cpu_info`, `uv_interface_addresses` | `(i32, i32) -> i32` |
+| `uv_free_interface_addresses` | `(i32, i32) -> ()` |
+| `uv_resident_set_memory` | `(i32) -> i32` |
+| `uv_get_free_memory`, `uv_get_total_memory` | `() -> i64` |
+| `_Z20OSSL_set_max_threadsP15ossl_lib_ctx_sty` | `(i32, i64) -> i32` |
+
+### Features an engine lacks
+
+Hosts share one contract, not one set of features. A host performs a call or
+returns a documented failure, which is `napi_generic_failure` for a feature
+its engine lacks. The outputs then hold no result: they are zero or as the
+guest left them. A host never reports success for a restriction that it does
+not enforce.
+
+QuickJS only serves native programs today; it keeps to the same rules.
+
+| Not supported today | QuickJS | Browser |
+|---|---|---|
+| `unofficial_napi_set_realm_code_generation`, `unofficial_napi_create_trusted_script` | fails | fails |
+| `unofficial_napi_dispose_realm` | fails | only for a realm that is the embedder's own document frame |
+| `unofficial_napi_create_realm` with a code generation restriction | fails | fails |
+| `unofficial_napi_is_executing_js`, `unofficial_napi_memory_pressure` | supported | fails |
+
+Browsers also lack most diagnostics, termination and interrupts, which fail
+the same way. Guests cannot use `unofficial_napi_set_env_cleanup_callback` on
+any host.
+
+### Not importable yet
+
+The headers declare these, but no host serves them, and a guest that imports
+one is refused. They may be added later. Until then the guest has to define
+them, as Edge.js does for most.
+
+- `js_native_api.h`: `node_api_create_external_string_latin1`,
+  `node_api_create_external_string_utf16`,
+  `node_api_create_object_with_properties`,
+  `node_api_create_property_key_latin1`, `node_api_create_property_key_utf16`,
+  `node_api_create_property_key_utf8`, `node_api_create_syntax_error`,
+  `node_api_post_finalizer`, `node_api_symbol_for`,
+  `node_api_throw_syntax_error`.
+- `node_api.h`: `napi_acquire_threadsafe_function`,
+  `napi_add_async_cleanup_hook`, `napi_async_destroy`, `napi_async_init`,
+  `napi_call_threadsafe_function`, `napi_cancel_async_work`,
+  `napi_close_callback_scope`, `napi_create_async_work`,
+  `napi_create_threadsafe_function`, `napi_delete_async_work`,
+  `napi_fatal_exception`, `napi_get_threadsafe_function_context`,
+  `napi_get_uv_event_loop`, `napi_make_callback`, `napi_module_register`,
+  `napi_open_callback_scope`, `napi_queue_async_work`,
+  `napi_ref_threadsafe_function`, `napi_release_threadsafe_function`,
+  `napi_remove_async_cleanup_hook`, `napi_unref_threadsafe_function`,
+  `node_api_create_buffer_from_arraybuffer`, `node_api_get_module_file_name`.
+
+`napi_webassembly.h` is a library that a guest links, not a set of imports.
