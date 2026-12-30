@@ -185,3 +185,30 @@ fn strings_made_before_the_heap_limit_are_not_read_after_it() {
         assert_eq!(neighbour.number("6 * 7"), 42);
     });
 }
+
+#[test]
+fn an_exception_is_taken_unformatted_past_the_heap_limit() {
+    let test = "an_exception_is_taken_unformatted_past_the_heap_limit";
+    in_child(test, || {
+        let (engine, module) = wat_guest::compile();
+        let (signal, _signals) = mpsc::channel();
+        let mut neighbour = Guest::new(&NapiCtx::default(), &engine, &module, signal.clone());
+        neighbour.create();
+        let ctx = NapiCtx::builder().total_memory_bytes(400 << 20).build();
+        let mut guest = Guest::new(&ctx, &engine, &module, signal);
+        guest.create();
+        // Of 1 GiB, which V8 allocates when it reads it.
+        let script = "(String.fromCharCode(0x100) + 'abcdefghijklmno').repeat((1 << 25) - 2)";
+        assert_eq!(guest.eval(script), 0);
+        let string = guest.last_value();
+        // V8 has not looked at the lines of this script yet.
+        let script = "(0, eval)('\\n'.repeat(60_000_000) + 'throw null')";
+        assert_eq!(guest.eval(script), NAPI_PENDING_EXCEPTION);
+        assert_eq!(guest.string_length(string), 0);
+        guest.collect();
+        assert_eq!(guest.string_length(string), NAPI_PENDING_EXCEPTION);
+        assert_eq!(guest.clear_exception(), 0);
+        assert_eq!(guest.release(), 0);
+        assert_eq!(neighbour.number("6 * 7"), 42);
+    });
+}

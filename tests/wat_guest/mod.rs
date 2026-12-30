@@ -129,6 +129,8 @@ const WAT: &str = r#"(module
     (func $create_shared (param i32 i32 i32 i32) (result i32)))
   (import "napi" "napi_get_value_string_utf8"
     (func $get_utf8 (param i32 i32 i32 i32 i32) (result i32)))
+  (import "napi" "napi_get_and_clear_last_exception"
+    (func $clear_exception (param i32 i32) (result i32)))
   (import "napi" "napi_create_bigint_words"
     (func $create_bigint_words (param i32 i32 i32 i32 i32) (result i32)))
   (import "napi_extension_wasmer_v0" "unofficial_napi_preview_entries"
@@ -377,6 +379,8 @@ const WAT: &str = r#"(module
         (i32.const 348))))
     (return (call $create_object (global.get $env) (i32.const 344))))
     (call $create_shared (global.get $env) (local.get $size) (i32.const 0) (i32.const 344)))
+  (func (export "clear_exception") (result i32)
+    (call $clear_exception (global.get $env) (i32.const 344)))
   (func (export "last_value") (result i32) (i32.load (i32.const 32)))
   (func (export "string_length") (param $string i32) (result i32)
     (call $get_utf8 (global.get $env) (local.get $string) (i32.const 0) (i32.const 0)
@@ -765,6 +769,11 @@ impl Guest {
     /// The handle of the last script's result, which stays open.
     pub fn last_value(&mut self) -> i32 {
         self.call0("last_value")
+    }
+
+    /// `napi_get_and_clear_last_exception`; returns its status.
+    pub fn clear_exception(&mut self) -> i32 {
+        self.call0("clear_exception")
     }
 
     /// `napi_get_value_string_utf8` without a buffer; returns its status.

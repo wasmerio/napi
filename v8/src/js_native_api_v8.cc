@@ -3734,7 +3734,9 @@ napi_status NAPI_CDECL napi_get_and_clear_last_exception(napi_env env,
   // source-map callback, and a native function that callback calls must not
   // find this exception still pending and rethrow it.
   ClearLastException(env);
-  if (wrapped != nullptr && source_line.empty() && thrown_at.empty()) {
+  if (napi_v8_stopped(env)) {
+    // No formatting: to find a line, V8 allocates for every line of the script.
+  } else if (wrapped != nullptr && source_line.empty() && thrown_at.empty()) {
     if (!message.IsEmpty()) {
       const auto source = unofficial_napi_internal::GetErrorSource(env, message);
       // That can run the source-map callback, JS that V8 may terminate. The

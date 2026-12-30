@@ -2252,7 +2252,7 @@ static napi_status BytecodeCompile(
       }
       if (!try_catch.Message().IsEmpty()) {
         unofficial_napi_internal::AttachSyntaxArrowMessage(
-            isolate, context, try_catch.Exception(), try_catch.Message());
+            env, context, try_catch.Exception(), try_catch.Message());
       }
       return ThrowTryCatchException(env, try_catch);
     }
@@ -2500,7 +2500,7 @@ napi_status NAPI_CDECL unofficial_napi_run_script(
     if (try_catch.HasCaught() && !try_catch.HasTerminated()) {
       if (display_errors && !try_catch.Message().IsEmpty()) {
         unofficial_napi_internal::AttachSyntaxArrowMessage(
-            isolate, target_context, try_catch.Exception(), try_catch.Message());
+            env, target_context, try_catch.Exception(), try_catch.Message());
       }
       return ThrowTryCatchException(env, try_catch);
     }
@@ -2564,7 +2564,7 @@ napi_status NAPI_CDECL unofficial_napi_run_script(
   if (try_catch.HasCaught()) {
     if (display_errors && !try_catch.HasTerminated() && !try_catch.Message().IsEmpty()) {
       unofficial_napi_internal::AttachSyntaxArrowMessage(
-          isolate, target_context, try_catch.Exception(), try_catch.Message());
+          env, target_context, try_catch.Exception(), try_catch.Message());
     }
     return ThrowTryCatchException(env, try_catch);
   }
@@ -2731,7 +2731,7 @@ napi_status NAPI_CDECL unofficial_napi_compile_function(
       if (try_catch.HasCaught() && !try_catch.HasTerminated()) {
         if (!try_catch.Message().IsEmpty()) {
           unofficial_napi_internal::AttachSyntaxArrowMessage(
-              isolate, parsing_context, try_catch.Exception(), try_catch.Message());
+              env, parsing_context, try_catch.Exception(), try_catch.Message());
         }
         return ThrowTryCatchException(env, try_catch);
       }

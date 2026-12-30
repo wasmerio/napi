@@ -1,7 +1,9 @@
 # V8 heap limits
 
 Every environment has a V8 isolate with a heap of its own. V8 ends the process
-when a heap is full, so the native V8 backend stops the environment first.
+when a heap is full, so the native V8 backend stops an environment that reaches
+its limit. That works for ordinary growth, but is
+[no guarantee](#what-the-limit-does-not-guarantee).
 
 ## The limit of an environment
 
@@ -26,9 +28,10 @@ its limit, it goes on. Otherwise it:
 
 - prints `[napi] JavaScript heap out of memory: ...` to the host's standard
   error;
-- has its JavaScript terminated for good. Calls that run JavaScript return
-  `napi_pending_exception`, and the guest decides how to exit. Edge.js exits
-  with status 1, or ends the worker;
+- has its JavaScript terminated for good. Most N-API calls then return
+  `napi_pending_exception`, also some that run no JavaScript. Those that release
+  things, and those that need little or no memory, go on working. The guest
+  decides how to exit. Edge.js exits with status 1, or ends the worker;
 - leaves the other environments of the program, and other programs, running.
 
 A memory budget (`total_memory_bytes`, an accountant) works as before: the heap
@@ -39,3 +42,12 @@ Without a budget nothing looks at the heap between collections. One large
 object, up to 1 GiB, can therefore exceed the limit until the next collection.
 
 The host-JavaScript backend has no such limits; the host's engine decides.
+
+## What the limit does not guarantee
+
+V8 acts on the stop at its next check, not at once, and the headroom is
+finite. An operation that needs more than what is left of it before that
+check can still make V8 end the process, with every environment in it. The
+limit therefore contains programs that use too much memory. It is not a
+security boundary: run programs that do not trust each other in separate
+processes.
