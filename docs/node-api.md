@@ -85,6 +85,12 @@ includes the `unofficial_*` calls and the deprecated ones. New imports can be
 added. Implementations can change: a call can gain features, get faster or
 stop failing as unsupported.
 
+`abi/napi.txt` lists all imports, constants and layouts. After an addition,
+update it with `python3 abi/facts.py` for the headers and with
+`NAPI_ABI_BLESS=1 cargo test --lib guest::imports` for the imports. The Wasmer
+repository compares it with its record of the stable ABI and refuses a change
+or a removal.
+
 ### Values
 
 - The ABI is wasm32. Pointers, `size_t`, enums and handles (`napi_env`,
@@ -93,6 +99,10 @@ stop failing as unsupported.
 - A `bool` parameter is an `i32`, true when it is not 0. In memory a `bool` is
   one byte.
 - A callback is an index into the guest's `__indirect_function_table`.
+- Memory that a call hands to the guest, such as a new Buffer's, comes from the
+  guest's exported `unofficial_napi_guest_malloc` or `malloc`
+  (`(i32) -> i32`) in a browser. Without either export these calls fail there.
+  Other hosts do not call them.
 
 ### Structs
 

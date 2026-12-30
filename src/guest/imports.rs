@@ -122,6 +122,87 @@ const ENV_IMPORTS: [&str; 7] = [
     "_Z20OSSL_set_max_threadsP15ossl_lib_ctx_sty",
 ];
 
+/// The guest's allocator, `(i32) -> i32`: the first of these it exports. Browser
+/// hosts place buffers that a guest reads through a pointer with it.
+#[cfg(any(test, all(target_arch = "wasm32", feature = "js")))]
+pub(crate) const GUEST_MALLOC: [&str; 2] = ["unofficial_napi_guest_malloc", "malloc"];
+
+/// `abi/napi.txt` lists the guest ABI. The rest of it comes from `abi/facts.py`.
+#[cfg(test)]
+mod facts {
+    use super::GUEST_MALLOC;
+    use crate::NapiCtx;
+    use wasmer_engine::{AsStoreMut, Extern, FunctionType, Module, Store, Type};
+
+    const FACTS: &str = include_str!("../../abi/napi.txt");
+
+    fn signature(ty: &FunctionType) -> String {
+        let list = |types: &[Type]| {
+            let names: Vec<_> = types
+                .iter()
+                .map(|ty| ty.to_string().to_lowercase())
+                .collect();
+            names.join(" ")
+        };
+        format!("({}) -> ({})", list(ty.params()), list(ty.results()))
+    }
+
+    /// What this backend registers, and the exports it uses.
+    fn registered() -> Vec<String> {
+        let mut store = Store::default();
+        let wasm = wat::parse_str(
+            r#"(module
+                (import "napi" "napi_get_undefined" (func (param i32 i32) (result i32)))
+                (memory (export "memory") 1))"#,
+        )
+        .unwrap();
+        let module = Module::new(&store, wasm).unwrap();
+        let (imports, _state) = NapiCtx::default()
+            .runtime_hooks()
+            .additional_imports(&module, &mut store.as_store_mut())
+            .unwrap();
+        let mut facts: Vec<_> = imports
+            .iter()
+            .map(|(module, name, import)| {
+                let Extern::Function(function) = import else {
+                    panic!("{module}.{name} is not a function");
+                };
+                let signature = signature(&function.ty(&store));
+                format!("import {module} {name} {signature}")
+            })
+            .collect();
+        facts.push("export __indirect_function_table table funcref for callback".to_owned());
+        facts.extend(GUEST_MALLOC.map(|name| format!("export {name} (i32) -> (i32) for browser")));
+        facts.sort();
+        facts
+    }
+
+    /// Both backends must provide exactly what the file lists. `NAPI_ABI_BLESS=1`
+    /// rewrites it from the native one.
+    #[cfg_attr(
+        all(target_arch = "wasm32", feature = "js"),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[cfg_attr(not(all(target_arch = "wasm32", feature = "js")), test)]
+    fn registered_imports_are_the_listed_ones() {
+        let is_ours = |line: &&str| line.starts_with("import ") || line.starts_with("export ");
+        let registered = registered();
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::var_os("NAPI_ABI_BLESS").is_some() {
+            let others = FACTS.lines().filter(|line| !is_ours(line));
+            let mut lines: Vec<_> = others
+                .chain(registered.iter().map(String::as_str))
+                .collect();
+            lines.sort();
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/abi/napi.txt");
+            std::fs::write(path, lines.join("\n") + "\n").unwrap();
+            return;
+        }
+        let listed: Vec<_> = FACTS.lines().filter(is_ours).collect();
+        assert_eq!(registered, listed, "NAPI_ABI_BLESS=1 updates abi/napi.txt");
+    }
+}
+
 #[cfg(all(test, not(all(target_arch = "wasm32", feature = "js"))))]
 mod tests {
     use super::*;

@@ -975,7 +975,7 @@ impl NapiSession {
         // the bytes, and the JS bridge copies/aliases them through typed views.
         #[cfg(all(target_arch = "wasm32", feature = "js"))]
         {
-            let malloc = ["unofficial_napi_guest_malloc", "malloc"]
+            let malloc = crate::guest::imports::GUEST_MALLOC
                 .into_iter()
                 .find_map(|name| {
                     instance
