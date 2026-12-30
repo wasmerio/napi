@@ -1,3 +1,21 @@
+callback napi_async_cleanup_hook (i32 i32) -> ()
+callback napi_async_complete_callback (i32 i32 i32) -> ()
+callback napi_async_execute_callback (i32 i32) -> ()
+callback napi_callback (i32 i32) -> (i32)
+callback napi_cleanup_hook (i32) -> ()
+callback napi_finalize (i32 i32 i32) -> ()
+callback napi_threadsafe_function_call_js (i32 i32 i32 i32) -> ()
+callback node_api_basic_finalize (i32 i32 i32) -> ()
+callback node_api_nogc_finalize (i32 i32 i32) -> ()
+callback unofficial_napi_context_token_callback (i32 i32 i32) -> ()
+callback unofficial_napi_enqueue_foreground_task_callback (i32 i32 i32 i32 i64) -> (i32)
+callback unofficial_napi_env_cleanup_callback (i32 i32) -> (i32)
+callback unofficial_napi_fatal_error_callback (i32 i32 i32) -> ()
+callback unofficial_napi_foreground_task_callback (i32 i32) -> ()
+callback unofficial_napi_foreground_task_cleanup (i32 i32) -> ()
+callback unofficial_napi_interrupt_callback (i32 i32) -> ()
+callback unofficial_napi_near_heap_limit_callback (i32 i32 i32 i32) -> (i32)
+callback unofficial_napi_oom_error_callback (i32 i32 i32 i32) -> ()
 const NAPI_AUTO_LENGTH 4294967295
 const UNOFFICIAL_NAPI_BYTECODE_OPEN_OPTIONS_V1_SIZE 48
 const UNOFFICIAL_NAPI_HEAP_SPACE_NAME_MAX_LENGTH 64
@@ -91,6 +109,7 @@ const unofficial_napi_event_loop_checkpoint_microtasks 0
 const unofficial_napi_event_loop_checkpoint_state_host_tasks_admitted 2
 const unofficial_napi_event_loop_checkpoint_state_none 0
 const unofficial_napi_event_loop_checkpoint_state_pending_provider_work 1
+const unofficial_napi_heap_stat_all 0x7fff grows
 const unofficial_napi_heap_stat_array_buffer_memory 16384
 const unofficial_napi_heap_stat_does_zap_garbage 64
 const unofficial_napi_heap_stat_external_memory 8192
@@ -118,9 +137,9 @@ const unofficial_napi_profile_cpu 1
 const unofficial_napi_profile_heap 2
 const unofficial_napi_profile_start_busy 1
 const unofficial_napi_profile_start_ok 0
-export __indirect_function_table table funcref for callback
-export malloc (i32) -> (i32) for browser
-export unofficial_napi_guest_malloc (i32) -> (i32) for browser
+export __indirect_function_table table funcref required for callback
+export malloc (i32) -> (i32) required for browser
+export unofficial_napi_guest_malloc (i32) -> (i32) optional for browser
 field napi_extended_error_info.engine_error_code 8 u32
 field napi_extended_error_info.engine_reserved 4 ptr
 field napi_extended_error_info.error_code 12 u32

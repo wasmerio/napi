@@ -188,8 +188,14 @@ mod facts {
                 format!("import {module} {name} {signature}{other}")
             })
             .collect();
-        facts.push("export __indirect_function_table table funcref for callback".to_owned());
-        facts.extend(GUEST_MALLOC.map(|name| format!("export {name} (i32) -> (i32) for browser")));
+        facts.push("export __indirect_function_table table funcref required for callback".into());
+        let [first, fallback] = GUEST_MALLOC;
+        facts.push(format!(
+            "export {first} (i32) -> (i32) optional for browser"
+        ));
+        facts.push(format!(
+            "export {fallback} (i32) -> (i32) required for browser"
+        ));
         facts.sort();
         facts
     }

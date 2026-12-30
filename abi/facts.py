@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Lists the constants and struct layouts of the guest ABI in abi/napi.txt.
+"""Lists the constants, struct layouts and callback types of the guest ABI in
+abi/napi.txt.
 
 They come from the public headers, as clang compiles them for wasm32. The
 `import` and `export` lines of the file come from the functions the host
@@ -62,8 +63,13 @@ MACROS = {
     "UNOFFICIAL_NAPI_MODULE_CREATE_OPTIONS_V1_SIZE",
     "unofficial_napi_non_constructible",
 }
-# Combines the values defined so far, so it changes.
-MOVING = {"unofficial_napi_heap_stat_all"}
+# Combine the flags defined so far.
+FLAG_SETS = {"unofficial_napi_heap_stat_all"}
+# Native addons only: a guest gives the host none of these.
+NATIVE_CALLBACKS = {
+    "napi_addon_register_func",
+    "node_api_addon_get_api_version_func",
+}
 # What a header offers its includer, not values that cross the ABI.
 OTHER_MACROS = {
     "NAPI_EXPERIMENTAL",
@@ -142,6 +148,16 @@ class Headers:
                 and "*" not in node["type"]["qualType"]
             ):
                 yield name, self.records[declared["id"]]
+
+    def callbacks(self):
+        """The function pointer types the headers name."""
+        for name, node in self.typedefs.items():
+            if (
+                re.match(r"(unofficial_)?(napi|node_api)_", name)
+                and "(*)(" in node["type"].get("desugaredQualType", node["type"]["qualType"])
+                and name not in NATIVE_CALLBACKS
+            ):
+                yield name
 
     def type(self, ty):
         name = ty["qualType"].removeprefix("const ")
@@ -240,8 +256,14 @@ def check_imports(headers, registered):
 def header_facts(headers):
     # `..._VERSION` is the newest version a header knows, so it changes.
     names = [n for n in headers.constants if not n.endswith("_VERSION")]
-    names = [n for n in names if n not in MOVING] + macros()
-    facts = [f"const {n} {v}" for n, v in zip(names, evaluate(names))]
+    names += macros()
+    facts = [
+        f"const {n} {v:#x} grows" if n in FLAG_SETS else f"const {n} {v}"
+        for n, v in zip(names, evaluate(names))
+    ]
+    callbacks = {f"callback_{n}": n for n in headers.callbacks()}
+    types = signatures({n: f"extern __typeof__(*({ty})0) {n}" for n, ty in callbacks.items()})
+    facts += [f"callback {ty} {types[n]}" for n, ty in callbacks.items()]
 
     structs = dict(headers.structs())
     if missing := GROWS - structs.keys():
