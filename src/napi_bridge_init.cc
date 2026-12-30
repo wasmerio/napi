@@ -4131,7 +4131,7 @@ extern "C" int snapi_bridge_temporal_install(SnapiEnvState* env_state) {
   auto* state = scope.get();
   if (state == nullptr) return napi_invalid_arg;
 #ifdef NAPI_HAS_TEMPORAL
-  return napi_temporal_install(state->env);
+  return unofficial_napi_temporal_install(state->env);
 #else
   return napi_generic_failure;
 #endif

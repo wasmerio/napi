@@ -71,30 +71,30 @@ TEST_F(TemporalTest, InstallationTargetsOnlyTheEnteredRealm) {
   unofficial_napi_realm_scope entered = 0;
   ASSERT_EQ(unofficial_napi_enter_realm(env, realm, &entered), napi_ok);
   RunJS(env, "delete globalThis.Temporal; delete Date.prototype.toTemporalInstant;");
-  EXPECT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  EXPECT_EQ(unofficial_napi_temporal_install(env), napi_ok) << Exception(env);
   ASSERT_EQ(unofficial_napi_leave_realm(env, entered), napi_ok);
   RunJS(env, R"JS(
     eq("Temporal" in globalThis, false);
     eq("toTemporalInstant" in Date.prototype, false);
     eq(new child.Date(123).toTemporalInstant() instanceof child.Temporal.Instant, true);
   )JS");
-  ASSERT_EQ(napi_temporal_install(env), napi_ok);
+  ASSERT_EQ(unofficial_napi_temporal_install(env), napi_ok);
   RunJS(env, "eq(child.Temporal.Instant === Temporal.Instant, false);");
 }
 
 TEST_F(TemporalTest, InstallationIsExplicitAndIdempotent) {
   EXPECT_EQ(napi_temporal_create(env, nullptr), napi_invalid_arg);
-  EXPECT_EQ(napi_temporal_install(nullptr), napi_invalid_arg);
+  EXPECT_EQ(unofficial_napi_temporal_install(nullptr), napi_invalid_arg);
   RunJS(env, R"JS(
     globalThis.Temporal = { existing: true };
   )JS");
-  ASSERT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  ASSERT_EQ(unofficial_napi_temporal_install(env), napi_ok) << Exception(env);
   RunJS(env, R"JS(
     eq(Temporal.existing, true);
     delete globalThis.Temporal;
     delete Date.prototype.toTemporalInstant;
   )JS");
-  ASSERT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  ASSERT_EQ(unofficial_napi_temporal_install(env), napi_ok) << Exception(env);
   RunJS(env, R"JS(
     globalThis.first = Temporal;
     eq(Object.keys(globalThis).includes("Temporal"), false);
@@ -103,7 +103,7 @@ TEST_F(TemporalTest, InstallationIsExplicitAndIdempotent) {
     throws(RangeError, () => new Date(NaN).toTemporalInstant());
     throws(TypeError, () => Date.prototype.toTemporalInstant.call({}));
   )JS");
-  ASSERT_EQ(napi_temporal_install(env), napi_ok);
+  ASSERT_EQ(unofficial_napi_temporal_install(env), napi_ok);
   RunJS(env, "eq(Temporal, first);");
 }
 
@@ -113,7 +113,7 @@ TEST_F(TemporalTest, InstallationFailurePreservesRealmAndException) {
     delete Date.prototype.toTemporalInstant;
     Object.freeze(Date.prototype);
   )JS");
-  EXPECT_EQ(napi_temporal_install(env), napi_pending_exception);
+  EXPECT_EQ(unofficial_napi_temporal_install(env), napi_pending_exception);
   bool pending = false;
   ASSERT_EQ(napi_is_exception_pending(env, &pending), napi_ok);
   ASSERT_TRUE(pending);
@@ -150,7 +150,7 @@ TEST_F(TemporalTest, InstallationIgnoresReplacedGlobals) {
     poison(Object, "getOwnPropertyDescriptor");
     for (const key of ["WeakMap", "Date", "Object", "Symbol", "BigInt"]) poison(globalThis, key);
   )JS");
-  ASSERT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  ASSERT_EQ(unofficial_napi_temporal_install(env), napi_ok) << Exception(env);
   napi_value global, ns;
   ASSERT_EQ(napi_get_global(env, &global), napi_ok);
   ASSERT_EQ(napi_temporal_create(env, &ns), napi_ok) << Exception(env);
@@ -178,7 +178,7 @@ TEST_F(TemporalTest, FailedInstallationRestoresOwnDescriptor) {
     Object.defineProperty(globalThis, "Temporal",
       {get: read, set: write, enumerable: true, configurable: true});
   )JS");
-  ASSERT_EQ(napi_temporal_install(env), napi_pending_exception);
+  ASSERT_EQ(unofficial_napi_temporal_install(env), napi_pending_exception);
   EXPECT_NE(Exception(env).find("TypeError"), std::string::npos);
   RunJS(env, R"JS(
     const d = Object.getOwnPropertyDescriptor(globalThis, "Temporal");
@@ -189,7 +189,7 @@ TEST_F(TemporalTest, FailedInstallationRestoresOwnDescriptor) {
     Object.defineProperty(globalThis, "Temporal",
       {value: undefined, writable: false, configurable: true, enumerable: true});
   )JS");
-  ASSERT_EQ(napi_temporal_install(env), napi_pending_exception);
+  ASSERT_EQ(unofficial_napi_temporal_install(env), napi_pending_exception);
   EXPECT_NE(Exception(env).find("TypeError"), std::string::npos);
   RunJS(env, R"JS(
     const d = Object.getOwnPropertyDescriptor(globalThis, "Temporal");
@@ -202,8 +202,8 @@ TEST_F(TemporalTest, FailedInstallationRestoresOwnDescriptor) {
 
 TEST_F(TemporalTest, NativeFunctionsAndLazyInstallation) {
   RunJS(env, "delete globalThis.Temporal; delete Date.prototype.toTemporalInstant;");
-  ASSERT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
-  ASSERT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  ASSERT_EQ(unofficial_napi_temporal_install(env), napi_ok) << Exception(env);
+  ASSERT_EQ(unofficial_napi_temporal_install(env), napi_ok) << Exception(env);
   napi_value global, date, proto, temporal, to_instant;
   ASSERT_EQ(napi_get_global(env, &global), napi_ok);
   ASSERT_EQ(napi_get_named_property(env, global, "Date", &date), napi_ok);
@@ -310,7 +310,7 @@ TEST_F(TemporalTest, SandboxedRealm) {
   unofficial_napi_realm_scope entered = 0;
   ASSERT_EQ(unofficial_napi_enter_realm(env, realm, &entered), napi_ok);
   RunJS(env, "delete globalThis.Temporal; delete Date.prototype.toTemporalInstant;");
-  EXPECT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  EXPECT_EQ(unofficial_napi_temporal_install(env), napi_ok) << Exception(env);
   RunJS(env, R"JS(
     eq(Object.getPrototypeOf(Temporal), Object.prototype);
     eq(new Date(0).toTemporalInstant() instanceof Temporal.Instant, true);
@@ -504,7 +504,7 @@ TEST_F(TemporalTest, RealmAndCollection) {
   unofficial_napi_realm_scope entered = 0;
   ASSERT_EQ(unofficial_napi_enter_realm(env, realm, &entered), napi_ok);
   RunJS(env, "delete globalThis.Temporal; delete Date.prototype.toTemporalInstant;");
-  ASSERT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+  ASSERT_EQ(unofficial_napi_temporal_install(env), napi_ok) << Exception(env);
   RunJS(env, R"JS(
     eq(typeof globalThis.T, "undefined");
     eq(Object.getPrototypeOf(Temporal), Object.prototype);
@@ -588,7 +588,7 @@ TEST_F(TemporalConformance, Test262) {
         auto env = scope.env;
         ASSERT_NO_FATAL_FAILURE(Eval(env, "\"use strict\"; delete globalThis.Temporal;"
                                           "delete Date.prototype.toTemporalInstant;"));
-        ASSERT_EQ(napi_temporal_install(env), napi_ok) << Exception(env);
+        ASSERT_EQ(unofficial_napi_temporal_install(env), napi_ok) << Exception(env);
         ASSERT_NO_FATAL_FAILURE(Eval(env, setup));
         ASSERT_NO_FATAL_FAILURE(Eval(env, mode + source));
       }
