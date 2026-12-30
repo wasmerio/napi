@@ -115,6 +115,8 @@ constexpr const char* kAfterCalls[] = {
     "unofficial_napi_create_realm (sandbox)",
     "unofficial_napi_contextify_contains_module_syntax",
     "unofficial_napi_run_script",
+    "napi_create_array_with_length",
+    "napi_create_array_with_length (sparse)",
     "napi_get_and_clear_last_exception",
 };
 constexpr int kAfterCallCount = sizeof(kAfterCalls) / sizeof(kAfterCalls[0]);
@@ -170,6 +172,14 @@ napi_status CallAfter(napi_env env, int kind) {
           unofficial_napi_js_source_from_text(Str(env, "globalThis.afterCall = 'yes';"));
       return unofficial_napi_run_script(env, nullptr, &source, Str(env, "after.js"), 0, 0, -1,
                                         true, false, false, nullptr, &out);
+    }
+    // Runs no JS, so it works, as in Node.
+    case 11:
+    case 12: {
+      const napi_status status =
+          napi_create_array_with_length(env, kind == 11 ? 3 : 100'000'000, &out);
+      EXPECT_EQ(status, napi_ok);
+      return status;
     }
     default: {
       bool pending = false;

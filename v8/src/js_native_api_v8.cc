@@ -1686,25 +1686,29 @@ napi_status NAPI_CDECL napi_create_array_with_length(napi_env env,
                                                      size_t length,
                                                      napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
-  // Before V8 allocates the elements: it ends the process if they don't fit an
-  // env that is being stopped at its heap limit.
-  NAPI_V8_RETURN_IF_TERMINATING(env);
   // As in Node, only the low 32 bits count, and a length that is negative as an int
   // gives an empty array: V8 takes an int.
   const int array_length = static_cast<int>(length);
+  // Before V8 allocates the elements: it ends the process if they don't fit an
+  // env that was stopped at its heap limit.
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(
+      env, static_cast<size_t>(std::max(array_length, 0)) * sizeof(void*));
   if (array_length <= kMaxPreallocatedArrayLength) {
     *result = napi_v8_wrap_value(env, v8::Array::New(env->isolate, array_length));
     return napi_v8_clear_last_error(env);
   }
-  // Setting the length makes the array sparse.
+  // Setting the length makes the array sparse. It enters V8, which forgets a
+  // termination then: ask for it again.
+  const bool terminating = napi_v8_terminating(env);
   v8::TryCatch tc(env->isolate);
   v8::Local<v8::Array> array = v8::Array::New(env->isolate);
-  if (!array
-           ->Set(env->context(), v8::String::NewFromUtf8Literal(env->isolate, "length"),
-                 v8::Integer::New(env->isolate, array_length))
-           .FromMaybe(false)) {
-    return ReturnPendingIfCaught(env, tc, "Exception while setting the array length");
-  }
+  const bool sparse =
+      array
+          ->Set(env->context(), v8::String::NewFromUtf8Literal(env->isolate, "length"),
+                v8::Integer::New(env->isolate, array_length))
+          .FromMaybe(false);
+  if (terminating && !env->isolate->IsExecutionTerminating()) env->isolate->TerminateExecution();
+  if (!sparse) return ReturnPendingIfCaught(env, tc, "Exception while setting the array length");
   *result = napi_v8_wrap_value(env, array);
   return napi_v8_clear_last_error(env);
 }
