@@ -4064,13 +4064,23 @@ extern "C" int snapi_bridge_unofficial_settle_heap(SnapiEnvState* env_state) {
 }
 
 // Host-only: the env's heap is charged to the budget through `data`, its
-// EnvHeapCharge, which lives until the agent is released.
+// EnvHeapCharge, which lives until the agent is released. V8's old-generation
+// limit becomes at most `max_old`: a --max-old-space-size flag overrides the
+// one the isolate was created with.
 extern "C" int snapi_bridge_unofficial_set_host_near_heap_limit_callback(
-    SnapiEnvState* env_state, const void* data) {
+    SnapiEnvState* env_state, const void* data, size_t max_old) {
   BridgeEnvScope env_scope(env_state);
   auto* state = env_scope.get();
   if (state == nullptr || data == nullptr) return napi_invalid_arg;
   state->agent->heap_tracker = data;
+  // Removing a callback is how V8 lowers a limit.
+  napi_status status = unofficial_napi_configure_near_heap_limit_callback(
+      state->env, HostNearHeapLimitTrampoline, state->agent, 0);
+  if (status == napi_ok) {
+    status = unofficial_napi_configure_near_heap_limit_callback(
+        state->env, nullptr, nullptr, max_old);
+  }
+  if (status != napi_ok) return status;
   return unofficial_napi_configure_near_heap_limit_callback(
       state->env,
       HostNearHeapLimitTrampoline,

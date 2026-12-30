@@ -168,9 +168,12 @@ unsafe extern "C" {
     /// holds memory past `old_generation_limit` that no collection examined,
     /// so the near-heap-limit callback sees it. Nonzero when one ran.
     pub fn snapi_bridge_unofficial_settle_heap(env: SnapiEnv) -> i32;
+    /// The isolate's old-generation limit becomes at most `max_old`, also when
+    /// a V8 flag set a larger one.
     pub fn snapi_bridge_unofficial_set_host_near_heap_limit_callback(
         env: SnapiEnv,
         data: *const c_void,
+        max_old: usize,
     ) -> i32;
     /// Charge the host bookkeeping of this env's handle tables to `budget`, a
     /// reference from `ResourceBudget::bridge_reference` that the bridge owns

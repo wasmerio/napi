@@ -54,7 +54,7 @@ fn guest_napi_wasm_init_env(mut env: FunctionEnvMut<NapiEnv>) -> i32 {
     let webassembly_policy = env.data().webassembly.bridge_code();
     let resource_limits = env.data().resource_limits_flag();
     let mut snapi_env_state: SnapiEnv = std::ptr::null_mut();
-    let status = if reservation.clamped {
+    let status = if reservation.clamped || reservation.max_old != 0 {
         unsafe {
             snapi_bridge_unofficial_create_env_with_options(
                 8,

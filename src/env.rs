@@ -97,11 +97,21 @@ fn next_js_napi_env_id() -> u32 {
 
 /// Bookkeeping for one live V8 env's heap charge: the initial ceiling plus a
 /// pointer (as `usize`, so [`NapiEnv`] stays `Send`) to the boxed
-/// [`EnvHeapCharge`] the near-heap-limit callback grows. `tracker == 0` means
-/// the env is unbudgeted (unlimited).
+/// [`EnvHeapCharge`] of the near-heap-limit callback, or 0 on the host-JS
+/// backend, which has none.
 struct EnvHeapChargeHandle {
     ceiling: u64,
     tracker: usize,
+    /// Whether the heap grows at a budget's expense, and so has something to
+    /// settle after JavaScript ran.
+    budgeted: bool,
+}
+
+impl EnvHeapChargeHandle {
+    /// The tracker of a budgeted heap, or 0.
+    fn budget_tracker(&self) -> usize {
+        if self.budgeted { self.tracker } else { 0 }
+    }
 }
 
 /// The live envs of one application, shared by all of its stores. Ordinary
@@ -502,7 +512,8 @@ impl NapiEnv {
 
     /// Attach host accounting and register the env. If accounting fails,
     /// release the new env and its reservation without publishing the env.
-    /// A clamped heap also gets a near-heap-limit callback that charges growth.
+    /// The isolate gets a near-heap-limit callback, which charges the growth of
+    /// a clamped heap, and stops the isolate when its heap is at its limit.
     pub(crate) fn commit_isolate(
         &mut self,
         env: SnapiEnv,
@@ -545,32 +556,46 @@ impl NapiEnv {
             }
         }
 
-        let tracker = if reservation.clamped {
-            let boxed = Box::into_raw(Box::new(EnvHeapCharge::new(
-                Arc::clone(&self.budget),
-                env as usize,
-                Arc::clone(&self.host_stopped),
-                u64::from(reservation.max_old),
-            )));
-            // SAFETY: `env` is the isolate just created; `boxed` outlives the
-            // callback (freed only at this env's teardown, below).
-            unsafe {
-                snapi_bridge_unofficial_set_host_near_heap_limit_callback(
-                    env,
-                    boxed as *const c_void,
-                );
-            }
+        // The host-JS backend has no such callback.
+        let tracker =
+            if cfg!(not(all(target_arch = "wasm32", feature = "js"))) || reservation.clamped {
+                let new = if reservation.clamped {
+                    EnvHeapCharge::new
+                } else {
+                    EnvHeapCharge::fixed
+                };
+                let boxed = Box::into_raw(Box::new(new(
+                    Arc::clone(&self.budget),
+                    env as usize,
+                    Arc::clone(&self.host_stopped),
+                    // A fixed heap has V8's limit, which the first callback tells.
+                    if reservation.clamped {
+                        u64::from(reservation.max_old)
+                    } else {
+                        0
+                    },
+                )));
+                // SAFETY: `env` is the isolate just created; `boxed` outlives the
+                // callback (freed only at this env's teardown, below).
+                unsafe {
+                    snapi_bridge_unofficial_set_host_near_heap_limit_callback(
+                        env,
+                        boxed as *const c_void,
+                        usize::try_from(self.budget.isolate_heap_limit()).unwrap_or(usize::MAX),
+                    );
+                }
 
-            boxed as usize
-        } else {
-            0
-        };
+                boxed as usize
+            } else {
+                0
+            };
 
         self.env_heap_charges.insert(
             env_id,
             EnvHeapChargeHandle {
                 ceiling: reservation.ceiling_bytes,
                 tracker,
+                budgeted: reservation.clamped,
             },
         );
         self.refresh_single_env();
@@ -585,13 +610,13 @@ impl NapiEnv {
         let tracker = if self.single_env.0 == env_id {
             self.single_env.2
         } else {
-            self.env_heap_charges.get(&env_id)?.tracker
+            self.env_heap_charges.get(&env_id)?.budget_tracker()
         };
         debug_assert_eq!(
             tracker,
             self.env_heap_charges
                 .get(&env_id)
-                .map_or(0, |handle| handle.tracker)
+                .map_or(0, EnvHeapChargeHandle::budget_tracker)
         );
         if tracker == 0 {
             return None;
@@ -925,7 +950,7 @@ impl NapiEnv {
                 let tracker = self
                     .env_heap_charges
                     .get(&env_id)
-                    .map_or(0, |handle| handle.tracker);
+                    .map_or(0, EnvHeapChargeHandle::budget_tracker);
                 (env_id, env, tracker)
             }
             _ => (0, 0, 0),

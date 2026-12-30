@@ -32,6 +32,16 @@ pub struct NapiLimits {
     /// is terminated instead of aborting the process. `None` uses
     /// [`crate::budget::DEFAULT_HEAP_EMERGENCY_HEADROOM`].
     pub heap_emergency_headroom_bytes: Option<u64>,
+    /// V8 heap (old generation) one environment can have, also without a
+    /// budget. JavaScript in an environment that needs more is stopped for
+    /// good; the context's other environments and the process go on.
+    ///
+    /// `None` leaves the size to the guest, which can ask for one, and
+    /// otherwise to V8: 1400 MiB, or half of the memory the guest reports
+    /// to it. No environment gets more than
+    /// [`crate::budget::MAX_ISOLATE_HEAP`]. The host-JavaScript backend has no
+    /// such limit to set.
+    pub isolate_heap_bytes: Option<u64>,
 }
 
 impl NapiLimits {
@@ -481,6 +491,14 @@ impl NapiCtxBuilder {
         self
     }
 
+    /// Sets the V8 heap limit of each environment (see
+    /// [`NapiLimits::isolate_heap_bytes`]), at most
+    /// [`crate::budget::MAX_ISOLATE_HEAP`].
+    pub fn isolate_heap_bytes(mut self, bytes: u64) -> Self {
+        self.limits.isolate_heap_bytes = Some(bytes);
+        self
+    }
+
     /// Delegate total-memory admission to the embedder.
     pub fn memory_accountant(mut self, accountant: Arc<dyn NapiMemoryAccountant>) -> Self {
         self.accountant = Some(accountant);
@@ -558,6 +576,9 @@ impl NapiCtxBuilder {
         };
         if let Some(bytes) = self.limits.heap_emergency_headroom_bytes {
             budget.set_heap_emergency_headroom(bytes);
+        }
+        if let Some(bytes) = self.limits.isolate_heap_bytes {
+            budget.set_isolate_heap_limit(bytes);
         }
         #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
         let managed = managed_lane_activator.is_some();

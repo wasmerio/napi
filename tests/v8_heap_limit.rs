@@ -21,6 +21,7 @@ use wasmer_engine::{AsStoreMut, Imports, Instance, Module, Store};
 mod wat_guest;
 use wasmer_napi::NapiCtx;
 use wasmer_napi::budget::{DEFAULT_HEAP_EMERGENCY_HEADROOM, ResourceUsage, heap_emergency_stats};
+use wat_guest::in_child;
 
 const MIB: u64 = 1024 * 1024;
 
@@ -101,6 +102,11 @@ impl Statuses {
 /// second one (its own isolate and heap limit, the same budget); `1+1` then
 /// also runs in the first.
 fn run(ctx: &NapiCtx, js: &str, worker: bool) -> Statuses {
+    run_with_flags(ctx, js, worker, "")
+}
+
+/// [`run`], where the guest starts V8 with `flags`.
+fn run_with_flags(ctx: &NapiCtx, js: &str, worker: bool, flags: &str) -> Statuses {
     assert!(!js.contains('\0'));
     let wat = format!(
         r#"(module
@@ -112,6 +118,9 @@ fn run(ctx: &NapiCtx, js: &str, worker: bool) -> Statuses {
       (import "napi" "napi_run_script" (func $script (param i32 i32 i32) (result i32)))
       (memory (export "memory") 1)
       (data (i32.const 256) "1+1\00")
+      ;; the runtime options: size, version, flags, length
+      (data (i32.const 128) "\10\00\00\00\01\00\00\00\a0\00\00\00")
+      (data (i32.const 160) "{}")
       (data (i32.const 512) "{}\00")
       ;; the main env at 8, the worker env at 40
       (func $run_at (param $env i32) (param $source i32) (result i32)
@@ -123,7 +132,8 @@ fn run(ctx: &NapiCtx, js: &str, worker: bool) -> Statuses {
           (then (i32.load (i32.const 40)))
           (else (i32.load (i32.const 8)))))
       (func (export "run") (param $worker i32) (result i32)
-        (if (call $configure (i32.const 0))
+        (i32.store (i32.const 140) (i32.const {}))
+        (if (call $configure (i32.const 128))
           (then (return (i32.const -4))))
         (if (call $create (i32.const 8) (i32.const 0) (i32.const 8) (i32.const 12))
           (then (return (i32.const -1))))
@@ -136,7 +146,9 @@ fn run(ctx: &NapiCtx, js: &str, worker: bool) -> Statuses {
         (call $run_at (call $target) (i32.const 256)))
       (func (export "after_main") (result i32)
         (call $run_at (i32.load (i32.const 8)) (i32.const 256))))"#,
-        wat_string(js)
+        flags,
+        wat_string(js),
+        flags.len(),
     );
     let in_flight;
     let after_script;
@@ -487,4 +499,109 @@ fn a_heap_bomb_in_a_finalizer_during_release_is_stopped() {
     let released = ctx.budget().snapshot();
     assert_eq!(released.v8_heap_emergency, 0, "{released:?}");
     assert_eq!(released.live_isolates, 0, "{released:?}");
+}
+
+/// Runs `js` in an env with no budget, in a context with an isolate limit of
+/// [`BUDGET`], and checks that only the env is stopped, for good.
+fn stopped_at_the_isolate_limit(name: &str, js: &str, worker: bool, flags: &str) {
+    let ctx = NapiCtx::builder().isolate_heap_bytes(BUDGET).build();
+    let statuses = run_with_flags(&ctx, js, worker, flags);
+    assert!(statuses.terminated(), "{name}: {statuses:?}");
+    // The main env, if a worker was stopped.
+    assert_eq!(statuses.after_main, 0, "{name}");
+    statuses.assert_released(name);
+    // The process and its other contexts go on.
+    let benign = run_with_flags(&NapiCtx::default(), BENIGN, false, flags);
+    assert!(benign.completed(), "{name}: {benign:?}");
+    assert_eq!(heap_emergency_stats().exhausted, 0, "{name}");
+}
+
+/// Retains 8 MB more on each pass, for ever.
+const FILL: &str = "var k=globalThis.k=[];for(;;){k.push(new Array(1e6).fill(1.5));}";
+
+const LIMIT_MESSAGE: &str =
+    "JavaScript heap out of memory: an environment reached its limit of 160 MiB";
+
+#[test]
+fn heap_bombs_without_a_budget_stop_only_their_env() {
+    let stderr = in_child("heap_bombs_without_a_budget_stop_only_their_env", || {
+        for (name, js) in RETAINING_BOMBS {
+            // Without a budget nothing examines the heap between
+            // collections, so a script can end with one large object over
+            // the limit. Go on until it collects.
+            let js = format!("{js}{FILL}");
+            stopped_at_the_isolate_limit(name, &js, false, "");
+        }
+        for (name, js) in TRANSIENT_BOMBS {
+            let ctx = NapiCtx::builder().isolate_heap_bytes(BUDGET).build();
+            let statuses = run_script(&ctx, js);
+            assert!(
+                statuses.completed() || statuses.terminated(),
+                "{name}: {statuses:?}"
+            );
+            statuses.assert_released(name);
+        }
+        stopped_at_the_isolate_limit("worker", RETAINING_BOMBS[4].1, true, "");
+    });
+    if let Some(stderr) = stderr {
+        assert!(stderr.contains(LIMIT_MESSAGE), "{stderr}");
+    }
+}
+
+/// A context nobody configured has V8's own limit, and survives it.
+#[test]
+fn a_heap_bomb_in_a_default_context_terminates_only_it() {
+    let stderr = in_child(
+        "a_heap_bomb_in_a_default_context_terminates_only_it",
+        || {
+            let statuses = run_script(&NapiCtx::default(), FILL);
+            assert!(statuses.terminated(), "{statuses:?}");
+            statuses.assert_released("default");
+            assert!(run_script(&NapiCtx::default(), BENIGN).completed());
+        },
+    );
+    if let Some(stderr) = stderr {
+        assert!(stderr.contains("its limit of 1400 MiB"), "{stderr}");
+    }
+}
+
+/// `--max-old-space-size` overrides the size V8 creates an isolate with, but
+/// not the limit.
+#[test]
+fn a_v8_flag_does_not_raise_the_isolate_limit() {
+    let stderr = in_child("a_v8_flag_does_not_raise_the_isolate_limit", || {
+        let flags = "--max-old-space-size=8192";
+        stopped_at_the_isolate_limit("flag", RETAINING_BOMBS[4].1, false, flags);
+    });
+    if let Some(stderr) = stderr {
+        assert!(stderr.contains(LIMIT_MESSAGE), "{stderr}");
+    }
+}
+
+/// V8 also asks for heap when an `ArrayBuffer`'s memory cannot be had, and
+/// before a collection that frees enough. Neither stops an env below its
+/// limit.
+#[test]
+fn a_last_resort_collection_below_the_isolate_limit_does_not_stop_the_env() {
+    let ctx = NapiCtx::builder().isolate_heap_bytes(400 * MIB).build();
+    let garbage = "for(var i=0;i<40;i++){new Array(30000000).fill(i);}";
+    for (name, js) in BACKING_STORE_BOMBS.iter().chain([&("garbage", garbage)]) {
+        let statuses = run_script(&ctx, js);
+        assert!(statuses.completed(), "{name}: {statuses:?}");
+        assert_eq!(statuses.in_flight.v8_heap_emergency, 0, "{name}");
+        statuses.assert_released(name);
+    }
+}
+
+/// A program that stays below the limit is not affected by it.
+#[test]
+fn a_heap_below_the_isolate_limit_is_not_stopped() {
+    let ctx = NapiCtx::builder().isolate_heap_bytes(BUDGET).build();
+    // 80 MB live, and four times the limit in garbage.
+    let js = "var a=globalThis.a=[];for(var i=0;i<10;i++){a.push(new Array(1e6).fill(1.5));}\
+              for(var i=0;i<80;i++){new Array(1e6).fill(i);}\
+              if(a.length!==10)throw new Error('bad');";
+    let statuses = run_script(&ctx, js);
+    assert!(statuses.completed(), "{statuses:?}");
+    assert_eq!(statuses.in_flight.v8_heap_emergency, 0, "{statuses:?}");
 }
