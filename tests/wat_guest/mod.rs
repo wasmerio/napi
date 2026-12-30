@@ -49,6 +49,20 @@ pub const NAPI_PENDING_EXCEPTION: i32 = 10;
 /// The `data` argument passed by the guest's `interrupt` export.
 pub const INTERRUPT_DATA: i32 = 777;
 
+/// What [`Guest::fill`] creates.
+#[derive(Clone, Copy, Debug)]
+pub enum Fill {
+    Array,
+    Utf8,
+    Latin1,
+    Utf16,
+    BigIntWords,
+    /// `unofficial_napi_preview_entries` of the last script result.
+    PreviewEntries,
+    /// `napi_create_object`; the size does not matter.
+    Object,
+}
+
 /// Runs `guests` in a child process, as the test `test` of this binary, and
 /// returns what it wrote to its standard error. `None` in the child. For tests
 /// whose failure ends the process.
@@ -105,6 +119,14 @@ const WAT: &str = r#"(module
     (func $clone (param i32 i32 i32 i32) (result i32)))
   (import "napi" "napi_create_array_with_length"
     (func $array (param i32 i32 i32) (result i32)))
+  (import "napi" "napi_create_string_latin1"
+    (func $create_latin1 (param i32 i32 i32 i32) (result i32)))
+  (import "napi" "napi_create_string_utf16"
+    (func $create_utf16 (param i32 i32 i32 i32) (result i32)))
+  (import "napi" "napi_create_bigint_words"
+    (func $create_bigint_words (param i32 i32 i32 i32 i32) (result i32)))
+  (import "napi_extension_wasmer_v0" "unofficial_napi_preview_entries"
+    (func $preview_entries (param i32 i32 i32 i32) (result i32)))
   (import "napi" "napi_adjust_external_memory"
     (func $adjust_external_memory (param i32 i64 i32) (result i32)))
   (import "napi" "napi_set_element" (func $set_element (param i32 i32 i32 i32) (result i32)))
@@ -319,6 +341,35 @@ const WAT: &str = r#"(module
   ;; The array goes where a taken value does, for `install`.
   (func (export "array") (param $length i32) (result i32)
     (call $array (global.get $env) (local.get $length) (i32.const 40)))
+  ;; Creates values and keeps their handles. Makes some more calls after one
+  ;; that fails, and returns the first status that is not napi_ok. Text and
+  ;; words come from the memory past the first two pages.
+  (func (export "fill") (param $kind i32) (param $size i32) (param $count i32) (result i32)
+    (local $status i32) (local $first i32)
+    (loop $next
+      (local.set $status (call $create_one (local.get $kind) (local.get $size)))
+      (if (i32.and (i32.eqz (local.get $first)) (i32.ne (local.get $status) (i32.const 0)))
+        (then
+          (local.set $first (local.get $status))
+          (local.set $count (i32.const 20))))
+      (br_if $next (local.tee $count (i32.sub (local.get $count) (i32.const 1)))))
+    (local.get $first))
+  (func $create_one (param $kind i32) (param $size i32) (result i32)
+    (block $object (block $entries (block $bigint (block $utf16 (block $latin1 (block $utf8 (block $array
+      (br_table $array $utf8 $latin1 $utf16 $bigint $entries $object (local.get $kind)))
+      (return (call $array (global.get $env) (local.get $size) (i32.const 344))))
+      (return (call $create_string (global.get $env) (i32.const 0x20000) (local.get $size)
+        (i32.const 344))))
+      (return (call $create_latin1 (global.get $env) (i32.const 0x20000) (local.get $size)
+        (i32.const 344))))
+      (return (call $create_utf16 (global.get $env) (i32.const 0x20000) (local.get $size)
+        (i32.const 344))))
+      (return (call $create_bigint_words (global.get $env) (i32.const 0) (local.get $size)
+        (i32.const 0x20000) (i32.const 344))))
+      ;; Of the last script result.
+      (return (call $preview_entries (global.get $env) (i32.load (i32.const 32)) (i32.const 344)
+        (i32.const 348))))
+    (call $create_object (global.get $env) (i32.const 344)))
   ;; The total, or the negated status.
   (func (export "adjust_external_memory") (param $change i64) (result i64)
     (local $status i32)
@@ -684,6 +735,20 @@ impl Guest {
     /// the place of a taken value.
     pub fn array(&mut self, length: u32) -> i32 {
         self.call1("array", length as i32)
+    }
+
+    /// Has the guest create and keep `count` values of `size`, and go on for
+    /// 20 calls once one fails; returns the first status that is not `napi_ok`.
+    pub fn fill(&mut self, kind: Fill, size: u32, count: u32) -> i32 {
+        const DATA: u64 = 0x20000;
+        let bytes = vec![b'x'; 8 << 20];
+        let end = DATA + bytes.len() as u64;
+        let missing = end.saturating_sub(self.memory_size()).div_ceil(65536);
+        self.memory.grow(&mut self.store, missing as u32).unwrap();
+        self.memory.view(&self.store).write(DATA, &bytes).unwrap();
+        self.function::<(i32, i32, i32), i32>("fill")
+            .call(&mut self.store, kind as i32, size as i32, count as i32)
+            .unwrap_or_else(|err| panic!("guest call fill trapped: {err}"))
     }
 
     /// `napi_adjust_external_memory`; returns the new total, or the status.

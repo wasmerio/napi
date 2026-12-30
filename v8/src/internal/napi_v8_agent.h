@@ -198,6 +198,11 @@ struct napi_agent__ {
   // fail until it is cancelled, as on QuickJS and as Node's can_call_into_js()
   // stays false once the env stops.
   std::atomic<bool> termination_requested{false};
+  // The host stopped the agent for good, at a memory limit for example
+  // (NapiV8StopExecution). Never cleared.
+  std::atomic<bool> stopped{false};
+  // How many small values were made since. Isolate thread only.
+  uint32_t values_since_stop = 0;
   // A no-op JS function, made the first time it is needed. Called right
   // after a termination request, it makes V8 act on the request at its
   // entry, a stack check.

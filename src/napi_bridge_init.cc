@@ -4416,7 +4416,7 @@ extern "C" int snapi_bridge_unofficial_stop_execution(SnapiEnvState* env_state) 
   SnapiAgentState* agent = env_state->agent;
   agent->stop_requested = true;
   if (agent->closing && agent->teardown_guest_calls == 0) return napi_ok;
-  return unofficial_napi_terminate_execution(env_state->env);
+  return NapiV8StopExecution(env_state->env);
 }
 
 extern "C" int snapi_bridge_unofficial_cancel_terminate_execution(

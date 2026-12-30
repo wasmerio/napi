@@ -144,6 +144,9 @@ has a row for each other input.
   set it to NULL first and expect it to stay NULL.
 - **`napi_fatal_error`** never returns to the guest. A guest may import it
   without a result, as `node_api.h` declares it, or with an `i32` result.
+- **`napi_create_array_with_length`** with a length of 2^31 or more: V8 gives
+  an empty array, as in Node. QuickJS and browsers give one of that length.
+  To get that everywhere, create an empty array and set its `length`.
 - **Callbacks a host may not run.** These calls return `napi_ok` whether or
   not the host will ever run the callback. A host that does not run it today
   may do so later. Pass a function of the right type and do not rely on it

@@ -914,6 +914,7 @@ napi_status CreateExternalArrayBuffer(napi_env env,
                                       void* finalize_hint,
                                       napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
 
   v8::Local<v8::ArrayBuffer> out;
   if (external_data == nullptr && byte_length == 0) {
@@ -993,6 +994,19 @@ bool napi_v8_throw_unless_terminating(v8::Isolate* isolate, v8::Local<v8::Value>
 }
 
 bool napi_v8_terminating(napi_env env) { return TerminatedOrTerminating(env); }
+
+bool napi_v8_refuses_value(napi_env env, size_t bytes) {
+  // Together 16 MiB, the least that a stopped env has left.
+  constexpr size_t kSmallValue = 16 * 1024;
+  constexpr uint32_t kValuesSinceStop = 1024;
+  if (env == nullptr || env->agent == nullptr ||
+      !env->agent->stopped.load(std::memory_order_acquire)) {
+    return false;
+  }
+  if (bytes > kSmallValue || env->agent->values_since_stop >= kValuesSinceStop) return true;
+  ++env->agent->values_since_stop;
+  return false;
+}
 
 void napi_v8_keep_terminating_after_interrupt(napi_env env) {
   if (!TerminatedOrTerminating(env)) return;
@@ -1394,6 +1408,7 @@ napi_status NAPI_CDECL napi_create_double(napi_env env,
                                           double value,
                                           napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   *result = napi_v8_wrap_value(env, v8::Number::New(env->isolate, value));
   return napi_v8_clear_last_error(env);
 }
@@ -1402,6 +1417,7 @@ napi_status NAPI_CDECL napi_create_int32(napi_env env,
                                          int32_t value,
                                          napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   *result = napi_v8_wrap_value(env, v8::Integer::New(env->isolate, value));
   return napi_v8_clear_last_error(env);
 }
@@ -1410,6 +1426,7 @@ napi_status NAPI_CDECL napi_create_int64(napi_env env,
                                          int64_t value,
                                          napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   *result = napi_v8_wrap_value(env,
       v8::Number::New(env->isolate, static_cast<double>(value)));
   return napi_v8_clear_last_error(env);
@@ -1419,6 +1436,7 @@ napi_status NAPI_CDECL napi_create_uint32(napi_env env,
                                           uint32_t value,
                                           napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   *result = napi_v8_wrap_value(env,
       v8::Integer::NewFromUnsigned(env->isolate, value));
   return napi_v8_clear_last_error(env);
@@ -1428,6 +1446,7 @@ napi_status NAPI_CDECL napi_create_bigint_int64(napi_env env,
                                                 int64_t value,
                                                 napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   *result = napi_v8_wrap_value(env, v8::BigInt::New(env->isolate, value));
   return napi_v8_clear_last_error(env);
 }
@@ -1436,6 +1455,7 @@ napi_status NAPI_CDECL napi_create_bigint_uint64(napi_env env,
                                                  uint64_t value,
                                                  napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   *result =
       napi_v8_wrap_value(env, v8::BigInt::NewFromUnsigned(env->isolate, value));
   return napi_v8_clear_last_error(env);
@@ -1453,6 +1473,7 @@ napi_status NAPI_CDECL napi_create_bigint_words(napi_env env,
   if (word_count > 0 && words == nullptr) {
     return napi_v8_set_last_error(env, napi_invalid_arg, "Invalid argument");
   }
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, word_count * sizeof(uint64_t));
   v8::TryCatch tc(env->isolate);
   v8::Local<v8::BigInt> out;
   if (!v8::BigInt::NewFromWords(
@@ -1481,12 +1502,14 @@ napi_status NAPI_CDECL napi_create_date(napi_env env, double time, napi_value* r
 
 napi_status NAPI_CDECL napi_create_object(napi_env env, napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   *result = napi_v8_wrap_value(env, v8::Object::New(env->isolate));
   return napi_v8_clear_last_error(env);
 }
 
 napi_status NAPI_CDECL napi_create_array(napi_env env, napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   *result = napi_v8_wrap_value(env, v8::Array::New(env->isolate));
   return napi_v8_clear_last_error(env);
 }
@@ -1497,6 +1520,7 @@ napi_status NAPI_CDECL napi_create_external(napi_env env,
                                             void* finalize_hint,
                                             napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   v8::Local<v8::External> external = napi_external_wrapper__::New(env, data);
   if (external.IsEmpty()) return napi_generic_failure;
   if (finalize_cb != nullptr) {
@@ -1518,6 +1542,7 @@ napi_status NAPI_CDECL napi_create_arraybuffer(napi_env env,
                                                void** data,
                                                napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   v8::Local<v8::ArrayBuffer> ab = v8::ArrayBuffer::New(env->isolate, byte_length);
   if (data != nullptr) *data = ab->Data();
   *result = napi_v8_wrap_value(env, ab);
@@ -1552,6 +1577,7 @@ napi_status NAPI_CDECL napi_create_typedarray(napi_env env,
   if (!local->IsArrayBuffer()) return napi_arraybuffer_expected;
   v8::Local<v8::ArrayBuffer> buffer = local.As<v8::ArrayBuffer>();
 
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   // The current realm's own constructors, never its global's: scripts can
   // replace those.
   v8::Context::Scope context_scope(env->context());
@@ -1660,6 +1686,9 @@ napi_status NAPI_CDECL napi_create_array_with_length(napi_env env,
                                                      size_t length,
                                                      napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  // Before V8 allocates the elements: it ends the process if they don't fit an
+  // env that is being stopped at its heap limit.
+  NAPI_V8_RETURN_IF_TERMINATING(env);
   // As in Node, only the low 32 bits count, and a length that is negative as an int
   // gives an empty array: V8 takes an int.
   const int array_length = static_cast<int>(length);
@@ -1668,7 +1697,6 @@ napi_status NAPI_CDECL napi_create_array_with_length(napi_env env,
     return napi_v8_clear_last_error(env);
   }
   // Setting the length makes the array sparse.
-  NAPI_V8_RETURN_IF_TERMINATING(env);
   v8::TryCatch tc(env->isolate);
   v8::Local<v8::Array> array = v8::Array::New(env->isolate);
   if (!array
@@ -1698,6 +1726,7 @@ napi_status NAPI_CDECL napi_create_string_utf8(napi_env env,
     return napi_v8_set_last_error(env, napi_invalid_arg, "Invalid argument");
   }
   const int v8Length = static_cast<int>(length);
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, length * sizeof(char16_t));
   v8::MaybeLocal<v8::String> maybe =
       v8::String::NewFromUtf8(env->isolate, str, v8::NewStringType::kNormal, v8Length);
   v8::Local<v8::String> out;
@@ -1722,6 +1751,7 @@ napi_status NAPI_CDECL napi_create_string_latin1(napi_env env,
   if (length > static_cast<size_t>(INT_MAX)) {
     return napi_v8_set_last_error(env, napi_invalid_arg, "Invalid argument");
   }
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, length);
   v8::MaybeLocal<v8::String> maybe = v8::String::NewFromOneByte(
       env->isolate,
       reinterpret_cast<const uint8_t*>(str),
@@ -1752,6 +1782,7 @@ napi_status NAPI_CDECL napi_create_string_utf16(napi_env env,
   if (length > static_cast<size_t>(INT_MAX)) {
     return napi_v8_set_last_error(env, napi_invalid_arg, "Invalid argument");
   }
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, length * sizeof(char16_t));
   v8::MaybeLocal<v8::String> maybe = v8::String::NewFromTwoByte(
       env->isolate,
       reinterpret_cast<const uint16_t*>(str),
@@ -1876,6 +1907,7 @@ napi_status NAPI_CDECL napi_create_symbol(napi_env env,
                                           napi_value description,
                                           napi_value* result) {
   if (!CheckEnv(env) || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   v8::Local<v8::Value> desc_value = v8::Undefined(env->isolate);
   if (description != nullptr) {
     if (!CheckValue(env, description)) return napi_invalid_arg;
@@ -2156,6 +2188,7 @@ napi_status NAPI_CDECL napi_create_dataview(napi_env env,
     return napi_v8_set_last_error(env, napi_pending_exception, "Invalid DataView range");
   }
 
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   // The current realm's own DataView, never its global's (scripts can
   // replace that).
   v8::Context::Scope context_scope(env->context());
@@ -3559,6 +3592,7 @@ static napi_status CreateErrorCommon(napi_env env,
     NAPI_V8_RETURN_IF_TERMINATING(env);
   }
   if (!CheckEnv(env) || msg == nullptr || result == nullptr) return napi_invalid_arg;
+  NAPI_V8_RETURN_IF_VALUE_REFUSED(env, 0);
   v8::Local<v8::Value> msg_val = napi_v8_unwrap_value(msg);
   if (!msg_val->IsString()) return napi_string_expected;
   v8::Local<v8::String> message = msg_val.As<v8::String>();

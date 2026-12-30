@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use wasmer_napi::NapiCtx;
 
 mod wat_guest;
-use wat_guest::{Guest, NAPI_INVALID_ARG, in_child};
+use wat_guest::{Fill, Guest, NAPI_INVALID_ARG, NAPI_PENDING_EXCEPTION, in_child};
 
 /// Runs `check` on a guest without a memory budget and on one with, each next
 /// to a guest that must work afterwards.
@@ -41,7 +41,8 @@ fn an_array_can_have_any_length() {
                 0,
                 1,
                 100_000,
-                // Past what V8 allocates up front, and past its largest store.
+                // The most V8 allocates up front, past that, and past its largest store.
+                32 << 20,
                 (32 << 20) + 1,
                 (128 << 20) + 1,
                 i32::MAX as u32,
@@ -106,4 +107,53 @@ fn a_guest_takes_back_only_the_external_memory_it_declared() {
             });
         },
     );
+}
+
+/// Guests with a budget that keep `count` values of a size, and go on after the
+/// heap limit stopped their env. The calls then fail, small values after a while.
+fn values_past_the_heap_limit(test: &str, fills: &[(Fill, u32, u32)]) {
+    in_child(test, || {
+        let (engine, module) = wat_guest::compile();
+        let (signal, _signals) = mpsc::channel();
+        let mut neighbour = Guest::new(&NapiCtx::default(), &engine, &module, signal.clone());
+        neighbour.create();
+        for &(kind, size, count) in fills {
+            let ctx = NapiCtx::builder().total_memory_bytes(160 << 20).build();
+            let mut guest = Guest::new(&ctx, &engine, &module, signal.clone());
+            guest.create();
+            assert_eq!(guest.eval("new Set(Array(100_000).keys())"), 0);
+            let status = guest.fill(kind, size, count);
+            assert_eq!(status, NAPI_PENDING_EXCEPTION, "{kind:?} of {size}");
+            assert_eq!(guest.release(), 0, "{kind:?} of {size}");
+            assert_eq!(neighbour.number("6 * 7"), 42, "{kind:?} of {size}");
+        }
+    });
+}
+
+#[test]
+fn arrays_past_the_heap_limit_are_refused() {
+    let fills = [(Fill::Array, 32 << 20, 12), (Fill::Array, 1 << 20, 600)];
+    values_past_the_heap_limit("arrays_past_the_heap_limit_are_refused", &fills);
+}
+
+#[test]
+fn strings_past_the_heap_limit_are_refused() {
+    let fills = [
+        (Fill::Utf8, 1 << 20, 3500),
+        (Fill::Latin1, 1 << 20, 3500),
+        (Fill::Utf16, 1 << 20, 2000),
+        // Small ones too, once there are many of them.
+        (Fill::Latin1, 10_000, 200_000),
+    ];
+    values_past_the_heap_limit("strings_past_the_heap_limit_are_refused", &fills);
+}
+
+#[test]
+fn other_values_past_the_heap_limit_are_refused() {
+    let fills = [
+        (Fill::BigIntWords, 1 << 18, 2000),
+        (Fill::PreviewEntries, 0, 5000),
+        (Fill::Object, 0, 60_000_000),
+    ];
+    values_past_the_heap_limit("other_values_past_the_heap_limit_are_refused", &fills);
 }

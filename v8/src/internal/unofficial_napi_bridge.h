@@ -74,6 +74,10 @@ napi_status NapiV8CollectGarbageIfOverHeapLimit(napi_env env,
                                               size_t old_generation_limit,
                                               bool* collected);
 
+// unofficial_napi_terminate_execution for good. Also limits what values can
+// still be created (napi_v8_refuses_value). Any thread may call it.
+napi_status NapiV8StopExecution(napi_env env);
+
 // Clear the engine's termination state without notifying the embedder.
 napi_status NapiV8ClearTermination(napi_env env);
 // Notify the embedder after cancellation. The waker may call into the bridge.
