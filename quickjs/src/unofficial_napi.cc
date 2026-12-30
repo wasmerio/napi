@@ -1291,8 +1291,17 @@ extern "C"
         // a proxy trap).
         if (napi_util__::check_env(env) && env->termination_requested())
             return napi_util__::fail_if_terminating(env, napi_util__::context(env));
-        return napi_util__::check_env(env) ? env->contextify().create_realm(options, realm_out, global_out)
-                                           : napi_invalid_arg;
+        if (!napi_util__::check_env(env) || realm_out == nullptr)
+            return napi_invalid_arg;
+        // No per-context code generation gate in this engine.
+        if (!options.allow_code_gen_strings || !options.allow_code_gen_wasm)
+        {
+            *realm_out = nullptr;
+            if (global_out != nullptr)
+                *global_out = nullptr;
+            return napi_generic_failure;
+        }
+        return env->contextify().create_realm(options, realm_out, global_out);
     }
 
     napi_status NAPI_CDECL unofficial_napi_get_realm(

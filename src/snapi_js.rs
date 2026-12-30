@@ -5910,7 +5910,8 @@ pub unsafe extern "C" fn snapi_bridge_unofficial_contextify_contains_module_synt
 /// Makes a realm, with a fresh global or over the sandbox `sandbox_id`, and
 /// writes its key's value id (the sandbox, or the realm's global) to both
 /// outs: the key's value id is the realm id. The other options have no effect
-/// on host-JS realms, which share their intrinsics.
+/// on host-JS realms, which share their intrinsics; the guest's create_realm
+/// import refuses code generation restrictions before this call.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn snapi_bridge_unofficial_create_realm(
@@ -10541,6 +10542,8 @@ mod tests {
           (import "env" "memory" (memory 1))
           (import "napi_extension_wasmer_v0" "unofficial_napi_contextify_make_context"
             (func $make_context (param i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)))
+          (import "napi_extension_wasmer_v0" "unofficial_napi_create_realm"
+            (func $create_realm (param i32 i32 i32 i32) (result i32)))
           (import "napi_extension_wasmer_v0" "unofficial_napi_contextify_run_script"
             (func $run_script
               (param i32 i32 i32 i32 i32 i32 i64 i32 i32 i32 i32 i32) (result i32)))
@@ -10551,6 +10554,13 @@ mod tests {
           (func (export "make_context") (param i32 i32 i32 i32) (result i32)
             (call $make_context (local.get 0) (local.get 1) (local.get 2) (i32.const 0)
               (i32.const 1) (i32.const 1) (i32.const 0) (i32.const 0) (local.get 3)))
+          ;; As make_context, with both code generation flags off.
+          (func (export "make_restricted_context") (param i32 i32 i32 i32) (result i32)
+            (call $make_context (local.get 0) (local.get 1) (local.get 2) (i32.const 0)
+              (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (local.get 3)))
+          ;; (env, options_ptr, realm_ptr, global_ptr)
+          (func (export "create_realm") (param i32 i32 i32 i32) (result i32)
+            (call $create_realm (local.get 0) (local.get 1) (local.get 2) (local.get 3)))
           ;; (env, sandbox_or_null, source_ptr, filename, result_ptr)
           (func (export "run_script") (param i32 i32 i32 i32 i32) (result i32)
             (call $run_script (local.get 0) (local.get 1) (local.get 2) (local.get 3)
@@ -10590,6 +10600,14 @@ mod tests {
         let make_context = instance
             .exports
             .get_typed_function::<(u32, u32, u32, u32), i32>(&store, "make_context")
+            .unwrap();
+        let make_restricted_context = instance
+            .exports
+            .get_typed_function::<(u32, u32, u32, u32), i32>(&store, "make_restricted_context")
+            .unwrap();
+        let create_realm = instance
+            .exports
+            .get_typed_function::<(u32, u32, u32, u32), i32>(&store, "create_realm")
             .unwrap();
         let run_script = instance
             .exports
@@ -10696,6 +10714,37 @@ mod tests {
                 NAPI_INVALID_ARG
             );
         }
+
+        // Host-JS cannot enforce a code generation restriction: create_realm
+        // refuses it, make_context has always ignored it.
+        const OPTIONS: u32 = 64;
+        for (flags, status) in [
+            (0x000u32, NAPI_GENERIC_FAILURE),
+            (0x001, NAPI_GENERIC_FAILURE),
+            (0x100, NAPI_GENERIC_FAILURE),
+            (0x101, NAPI_OK),
+        ] {
+            let words = [28, 1, 0, 0, 0, 0, flags];
+            let view = memory.view(&store);
+            view.write(OPTIONS.into(), &words.map(u32::to_le_bytes).concat())
+                .unwrap();
+            view.write(RESULT.into(), &[0xff; 8]).unwrap();
+            assert_eq!(
+                create_realm
+                    .call(&mut store, guest_env, OPTIONS, RESULT, RESULT + 4)
+                    .unwrap(),
+                status
+            );
+            let mut outs = [0; 8];
+            memory.view(&store).read(RESULT.into(), &mut outs).unwrap();
+            assert_eq!(outs == [0; 8], status != NAPI_OK);
+        }
+        assert_eq!(
+            make_restricted_context
+                .call(&mut store, guest_env, symbol, name, RESULT)
+                .unwrap(),
+            NAPI_OK
+        );
 
         // The ids `CALLS` calls store, whatever names the realm, also with a
         // realm entered.

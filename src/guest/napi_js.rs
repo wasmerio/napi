@@ -1833,6 +1833,15 @@ fn guest_unofficial_napi_create_realm(
     if realm_out_ptr == 0 {
         return 1;
     }
+    // The host's engine has no per-context code generation gate. The deprecated
+    // contextify call ignores the restriction instead, so the bridge does too.
+    if !options.allow_code_gen_strings || !options.allow_code_gen_wasm {
+        write_guest_u32(&mut env, realm_out_ptr, 0);
+        if global_out_ptr != 0 {
+            write_guest_u32(&mut env, global_out_ptr, 0);
+        }
+        return 9;
+    }
     let mut realm = 0u32;
     let mut global = 0u32;
     let status = unsafe {

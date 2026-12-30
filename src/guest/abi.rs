@@ -231,6 +231,8 @@ pub(crate) fn read_output_header(
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
 #[repr(C)]
 pub(crate) struct CodeGenerationPolicy {
+    size: u32,
+    version: u32,
     allow_strings: u8,
     allow_wasm: u8,
     reserved: [u8; 2],
@@ -240,7 +242,7 @@ pub(crate) struct CodeGenerationPolicy {
 }
 
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
-const _: () = assert!(std::mem::size_of::<CodeGenerationPolicy>() == 16);
+const _: () = assert!(std::mem::size_of::<CodeGenerationPolicy>() == 24);
 
 #[cfg(not(all(target_arch = "wasm32", feature = "js")))]
 pub(crate) fn read_code_generation(
@@ -250,17 +252,20 @@ pub(crate) fn read_code_generation(
     if ptr == 0 {
         return Some(None);
     }
-    let bytes = read_guest_bytes(env, ptr, std::mem::size_of::<CodeGenerationPolicy>())?;
-    if bytes[0] > 1 || bytes[1] > 1 {
+    const SIZE: usize = std::mem::size_of::<CodeGenerationPolicy>();
+    let bytes = read_versioned(env, ptr, SIZE, 1)?;
+    if bytes[8] > 1 || bytes[9] > 1 {
         return None;
     }
     Some(Some(CodeGenerationPolicy {
-        allow_strings: bytes[0],
-        allow_wasm: bytes[1],
+        size: SIZE as u32,
+        version: 1,
+        allow_strings: bytes[8],
+        allow_wasm: bytes[9],
         reserved: [0; 2],
-        check: u32_at(&bytes, 4)?,
-        strings_message: u32_at(&bytes, 8)?,
-        wasm_message: u32_at(&bytes, 12)?,
+        check: u32_at(&bytes, 12)?,
+        strings_message: u32_at(&bytes, 16)?,
+        wasm_message: u32_at(&bytes, 20)?,
     }))
 }
 

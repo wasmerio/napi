@@ -171,8 +171,15 @@ napi_status NAPI_CDECL unofficial_napi_contextify_make_context(
   options.name = name;
   options.origin = origin_or_undefined;
   options.host_defined_option_id = host_defined_option_id;
+#ifdef EDGE_BUNDLED_NAPI_V8
   options.allow_code_gen_strings = allow_code_gen_strings;
   options.allow_code_gen_wasm = allow_code_gen_wasm;
+#else
+  // This call has always ignored restrictions the engine cannot enforce;
+  // unofficial_napi_create_realm refuses them.
+  (void)allow_code_gen_strings;
+  (void)allow_code_gen_wasm;
+#endif
   options.own_microtask_queue = own_microtask_queue;
   unofficial_napi_realm realm = nullptr;
   return unofficial_napi_create_realm(env, &options, &realm, result_out);

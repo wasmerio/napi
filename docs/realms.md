@@ -74,22 +74,25 @@ napi_status unofficial_napi_compile_function(napi_env env, unofficial_napi_realm
   - A sandbox belongs to at most one realm. The env's own global may still be
     one.
   - Options: sandbox, name, origin, host-defined option id, the two
-    code-generation flags and an own microtask queue. Each provider honors
-    only some of them, and accepts and ignores the rest:
+    code-generation flags and an own microtask queue. A provider that cannot
+    enforce a code-generation restriction refuses the realm with
+    `napi_generic_failure`; it accepts and ignores the other options it does
+    not honor:
 
     | Option | V8 | QuickJS | host-JS |
     |---|---|---|---|
     | `sandbox_or_null` | yes | yes | yes |
     | `host_defined_option_id` | yes | yes | no |
-    | `allow_code_gen_strings` | yes | no | no |
+    | `allow_code_gen_strings` false | yes | refused | refused |
     | `own_microtask_queue` | yes | no | no |
-    | `allow_code_gen_wasm` | yes | no | no |
+    | `allow_code_gen_wasm` false | yes | refused | refused |
     | `name`, `origin` | no | no | no |
 
     With `allow_code_gen_strings` false, V8 makes `eval` and the `Function`
     constructors throw an `EvalError` in the realm. With `allow_code_gen_wasm`
-    false, compiling WebAssembly there throws a `WebAssembly.CompileError`
-    (QuickJS has no WebAssembly). An env whose embedder chose
+    false, compiling WebAssembly there throws a `WebAssembly.CompileError`. The
+    deprecated `contextify_make_context` still returns `napi_ok` for a
+    restriction that QuickJS and host-JS ignore. An env whose embedder chose
     `WasmPolicy::Restricted` has no `WebAssembly` global in any realm and
     refuses wasm code generation in all of them, whatever the option says.
 - **`get_realm`** returns NULL for any object that isn't a realm's global or

@@ -1268,6 +1268,30 @@ TEST_F(Test71ContextifyCompat, MakeContextWithASymbolMakesAFreshGlobal) {
                             RunIn(s.env, nullptr, "Object.prototype")));
 }
 
+// Unlike create_realm, the published make_context never refuses a code
+// generation restriction: V8 applies it, QuickJS ignores it.
+TEST_F(Test71ContextifyCompat, MakeContextAcceptsCodeGenerationRestrictions) {
+  EnvScope s(runtime_.get());
+  napi_value sandbox = Object(s.env), result = nullptr;
+  ASSERT_EQ(unofficial_napi_contextify_make_context(s.env, sandbox, Str(s.env, "ctx"), nullptr,
+                                                    false, false, false, nullptr, &result),
+            napi_ok);
+  EXPECT_TRUE(StrictEquals(s.env, result, sandbox));
+  const unofficial_napi_js_source probe = unofficial_napi_js_source_from_text(
+      Str(s.env, "(() => { try { return eval('7'); } catch (e) { return -1; } })()"));
+  napi_value value = nullptr;
+  ASSERT_EQ(unofficial_napi_contextify_run_script(s.env, sandbox, &probe, Str(s.env, "ctx.js"), 0,
+                                                  0, -1, true, false, false, nullptr, &value),
+            napi_ok);
+  int32_t number = 0;
+  ASSERT_EQ(napi_get_value_int32(s.env, value, &number), napi_ok);
+#if defined(NAPI_TEST_ENGINE_V8)
+  EXPECT_EQ(number, -1);
+#else
+  EXPECT_EQ(number, 7);
+#endif
+}
+
 // main's V8 statuses. (main's QuickJS took a NULL name, and returned an
 // already contextified sandbox again; both providers now refuse.)
 TEST_F(Test71ContextifyCompat, MakeContextRefusesWhatMainRefused) {

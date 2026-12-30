@@ -19,11 +19,18 @@ fn document_policy_crosses_the_bridge_without_weakening_creation_flags() {
     assert_ne!(guest.create(), 0);
 
     // Install before the first script, then try invalid replacements.
-    guest.write_words(POLICY, &[0, 0, 0, 0]);
+    guest.write_words(POLICY, &[24, 1, 0, 0, 0, 0]);
     assert_eq!(guest.set_policy(POLICY as i32), 0);
     assert_eq!(guest.number(EVAL), -1);
     assert_eq!(guest.set_policy(-1), NAPI_INVALID_ARG);
-    for words in [[2, 0, 0, 0], [0x200, 0, 0, 0], [0, u32::MAX, 0, 0]] {
+    for words in [
+        [24, 1, 2, 0, 0, 0],
+        [24, 1, 0x200, 0, 0, 0],
+        [24, 1, 0, u32::MAX, 0, 0],
+        [23, 1, 0, 0, 0, 0],
+        [24, 0, 0, 0, 0, 0],
+        [24, 2, 0, 0, 0, 0],
+    ] {
         guest.write_words(POLICY, &words);
         assert_eq!(guest.set_policy(POLICY as i32), NAPI_INVALID_ARG);
         assert_eq!(guest.number(EVAL), -1);
@@ -35,7 +42,7 @@ fn document_policy_crosses_the_bridge_without_weakening_creation_flags() {
     for (flags, expected) in [(0x100, -1), (0x101, 42)] {
         guest.write_words(OPTIONS, &[28, 1, 0, 0, 0, 0, flags]);
         assert_eq!(guest.create_realm(OPTIONS as i32), 0);
-        guest.write_words(POLICY, &[0, 0, 0, 0]);
+        guest.write_words(POLICY, &[24, 1, 0, 0, 0, 0]);
         assert_eq!(guest.set_policy(POLICY as i32), 0);
         assert_eq!(guest.run_script_in_realm(EVAL), 0);
         assert_eq!(guest.integer(), -1);

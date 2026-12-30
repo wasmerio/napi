@@ -25,6 +25,16 @@ napi_value Str(napi_env env, const char* value) {
   return out;
 }
 
+unofficial_napi_code_generation_policy Policy(bool allow_strings,
+                                              bool allow_wasm,
+                                              napi_value check = nullptr,
+                                              napi_value strings_message = nullptr,
+                                              napi_value wasm_message = nullptr) {
+  return {sizeof(unofficial_napi_code_generation_policy),
+          UNOFFICIAL_NAPI_CODE_GENERATION_POLICY_VERSION,
+          allow_strings, allow_wasm, check, strings_message, wasm_message};
+}
+
 struct MicrotaskRecord {
   unsigned calls = 0;
   unsigned active_calls = 0;
@@ -311,7 +321,7 @@ TEST_F(Test79UnofficialTrustedScript, KeepsEmbedderHookInstalledLater) {
 
 TEST_F(Test79UnofficialTrustedScript, MainPolicyBeforeFirstScript) {
   EnvScope s(runtime_.get());
-  const unofficial_napi_code_generation_policy policy{false, false, nullptr, nullptr, nullptr};
+  const unofficial_napi_code_generation_policy policy = Policy(false, false);
   ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, nullptr, &policy), napi_ok);
   EXPECT_TRUE(IsTrue(s.env, "(() => { try { eval('1'); return false; } "
                             "catch (e) { return e instanceof EvalError; } })()"));
@@ -319,10 +329,21 @@ TEST_F(Test79UnofficialTrustedScript, MainPolicyBeforeFirstScript) {
                             "return false; } catch (e) { return e instanceof WebAssembly.CompileError; } })()"));
 }
 
+TEST_F(Test79UnofficialTrustedScript, PolicyOfAnotherVersionOrTooShortIsRefused) {
+  EnvScope s(runtime_.get());
+  unofficial_napi_code_generation_policy policy = Policy(false, false);
+  policy.size -= 1;
+  EXPECT_EQ(unofficial_napi_set_realm_code_generation(s.env, nullptr, &policy), napi_invalid_arg);
+  policy = Policy(false, false);
+  policy.version += 1;
+  EXPECT_EQ(unofficial_napi_set_realm_code_generation(s.env, nullptr, &policy), napi_invalid_arg);
+  EXPECT_TRUE(IsTrue(s.env, "eval('1') === 1"));
+}
+
 TEST_F(Test79UnofficialTrustedScript, PolicyChangesOnTheExistingMainContext) {
   EnvScope s(runtime_.get());
   EXPECT_TRUE(IsTrue(s.env, "globalThis.beforePolicy = {}; eval('1') === 1"));
-  const unofficial_napi_code_generation_policy policy{false, true, nullptr, nullptr, nullptr};
+  const unofficial_napi_code_generation_policy policy = Policy(false, true);
   ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, nullptr, &policy), napi_ok);
   EXPECT_TRUE(IsTrue(s.env,
       "(() => { try { eval('1'); return false; } catch (e) { return e instanceof EvalError; } })()"));
@@ -343,8 +364,8 @@ TEST_F(Test79UnofficialTrustedScript, DocumentPolicyCannotLiftCreatorRestriction
   ASSERT_EQ(unofficial_napi_create_realm(s.env, &options, &realm, &global), napi_ok);
   napi_value check = nullptr;
   ASSERT_EQ(napi_run_script(s.env, Str(s.env, "() => true"), &check), napi_ok);
-  const unofficial_napi_code_generation_policy report{false, false, check, nullptr, nullptr};
-  const unofficial_napi_code_generation_policy allow{true, true, nullptr, nullptr, nullptr};
+  const unofficial_napi_code_generation_policy report = Policy(false, false, check);
+  const unofficial_napi_code_generation_policy allow = Policy(true, true);
   const unofficial_napi_code_generation_policy* updates[] = {&report, &allow, nullptr};
   for (auto* update : updates) {
     ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, realm, update), napi_ok);
@@ -362,8 +383,8 @@ TEST_F(Test79UnofficialTrustedScript, CodeGenerationPolicyIsScopedToTheRealm) {
   napi_value check = nullptr;
   ASSERT_EQ(napi_run_script(s.env, Str(s.env,
       "(kind, source) => kind === 'eval' && source === '6 * 7'"), &check), napi_ok);
-  unofficial_napi_code_generation_policy policy{
-      false, false, check, Str(s.env, "blocked eval"), Str(s.env, "blocked wasm")};
+  unofficial_napi_code_generation_policy policy =
+      Policy(false, false, check, Str(s.env, "blocked eval"), Str(s.env, "blocked wasm"));
   ASSERT_EQ(unofficial_napi_create_realm(s.env, nullptr, &realm, nullptr), napi_ok);
   ASSERT_EQ(unofficial_napi_set_realm_code_generation(s.env, realm, &policy), napi_ok);
   EXPECT_TRUE(IsTrueIn(s.env, realm, "eval('6 * 7') === 42"));
@@ -622,7 +643,7 @@ TEST_F(Test79UnofficialTrustedScript, IsExecutingJsSeesOtherContexts) {
 #if defined(NAPI_TEST_ENGINE_QUICKJS)
 TEST_F(Test79UnofficialTrustedScript, DocumentPolicyUnsupported) {
   EnvScope s(runtime_.get());
-  const unofficial_napi_code_generation_policy policy{false, false, nullptr, nullptr, nullptr};
+  const unofficial_napi_code_generation_policy policy = Policy(false, false);
   EXPECT_EQ(unofficial_napi_set_realm_code_generation(s.env, nullptr, &policy), napi_generic_failure);
 }
 

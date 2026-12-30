@@ -5028,7 +5028,7 @@ extern "C" int snapi_bridge_unofficial_get_realm(SnapiEnvState* env_state,
 
 extern "C" int snapi_bridge_unofficial_set_realm_code_generation(
     SnapiEnvState* state, uint32_t key_id,
-    const unofficial_napi_wasm32_code_generation_policy* wire) {
+    const unofficial_napi_wasm32_code_generation_policy_v1* wire) {
   BridgeEnvScope env_scope(state);
   auto* bridge = env_scope.get();
   unofficial_napi_realm realm;
@@ -5040,6 +5040,8 @@ extern "C" int snapi_bridge_unofficial_set_realm_code_generation(
     return !id || *out != nullptr;
   };
   unofficial_napi_code_generation_policy policy{};
+  policy.size = sizeof(policy);
+  policy.version = UNOFFICIAL_NAPI_CODE_GENERATION_POLICY_VERSION;
   policy.allow_strings = wire->allow_strings != 0;
   policy.allow_wasm = wire->allow_wasm != 0;
   if (!load(wire->check, &policy.check) ||

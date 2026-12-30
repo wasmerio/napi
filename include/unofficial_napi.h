@@ -397,16 +397,20 @@ enum { UNOFFICIAL_NAPI_REALM_OPTIONS_VERSION = 1 };
 // gets a fresh global. `name`, `origin` and `host_defined_option_id` may be
 // NULL. The descriptor is observed only for the duration of the call.
 //
-// Each provider honors only some fields. It accepts the rest, ignores them
-// and still returns napi_ok:
+// A provider never drops a code generation restriction: one that cannot
+// enforce it fails with napi_generic_failure and creates no realm. V8 enforces
+// both, the other providers neither.
+// - `allow_code_gen_strings`: when false, eval and the Function constructors
+//   throw an EvalError in the realm.
+// - `allow_code_gen_wasm`: when false, compiling WebAssembly in the realm
+//   throws a WebAssembly.CompileError. An env whose embedder restricted
+//   WebAssembly refuses it in every realm, whatever this option says.
+//
+// Each provider honors only some of the other fields. It accepts the rest,
+// ignores them and still returns napi_ok:
 // - `sandbox_or_null`: every provider.
 // - `host_defined_option_id`: V8 and QuickJS.
-// - `allow_code_gen_strings`: V8 only. When false, eval and the Function
-//   constructors throw an EvalError in the realm.
 // - `own_microtask_queue`: V8 only.
-// - `allow_code_gen_wasm`: V8 only. When false, compiling WebAssembly in the
-//   realm throws a WebAssembly.CompileError. An env whose embedder restricted
-//   WebAssembly refuses it in every realm, whatever this option says.
 // - `name` and `origin`: no provider.
 typedef struct {
   uint32_t size;
@@ -453,8 +457,12 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_get_realm(
     napi_value value,
     unofficial_napi_realm* realm_out);
 
+enum { UNOFFICIAL_NAPI_CODE_GENERATION_POLICY_VERSION = 1 };
+
 // Borrowed for the duration of the call. Handles must belong to this env.
 typedef struct {
+  uint32_t size;
+  uint32_t version;
   bool allow_strings;
   bool allow_wasm;
   napi_value check;
@@ -1658,7 +1666,7 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_module_wrap_create_requ
 #if defined(__wasm32__)
 #if defined(__cplusplus)
 static_assert(sizeof(unofficial_napi_code_generation_policy) ==
-              sizeof(unofficial_napi_wasm32_code_generation_policy));
+              sizeof(unofficial_napi_wasm32_code_generation_policy_v1));
 static_assert(sizeof(unofficial_napi_env_create_options) ==
               sizeof(unofficial_napi_wasm32_env_create_options_v1));
 static_assert(sizeof(unofficial_napi_runtime_options) ==
@@ -1677,7 +1685,7 @@ static_assert(sizeof(unofficial_napi_realm_options) ==
               sizeof(unofficial_napi_wasm32_realm_options_v1));
 #else
 _Static_assert(sizeof(unofficial_napi_code_generation_policy) ==
-                   sizeof(unofficial_napi_wasm32_code_generation_policy),
+                   sizeof(unofficial_napi_wasm32_code_generation_policy_v1),
                "public code generation policy differs from its wasm32 wire ABI");
 _Static_assert(sizeof(unofficial_napi_env_create_options) ==
                    sizeof(unofficial_napi_wasm32_env_create_options_v1),

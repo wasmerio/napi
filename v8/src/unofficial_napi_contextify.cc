@@ -2061,6 +2061,11 @@ napi_status NAPI_CDECL unofficial_napi_set_realm_code_generation(
     unofficial_napi_realm realm,
     const unofficial_napi_code_generation_policy* policy) {
   if (env == nullptr || env->isolate == nullptr) return napi_invalid_arg;
+  if (policy != nullptr &&
+      (policy->size < sizeof(*policy) ||
+       policy->version != UNOFFICIAL_NAPI_CODE_GENERATION_POLICY_VERSION)) {
+    return napi_invalid_arg;
+  }
   v8::Isolate* isolate = env->isolate;
   v8::HandleScope handles(isolate);
   NAPI_V8_RETURN_IF_TERMINATING(env);
@@ -2071,8 +2076,10 @@ napi_status NAPI_CDECL unofficial_napi_set_realm_code_generation(
   }
   v8::Local<v8::Context> context = RealmContext(env, realm);
   if (context.IsEmpty()) return napi_invalid_arg;
-  const unofficial_napi_code_generation_policy defaults{true, true, nullptr, nullptr, nullptr};
-  const auto& [allow_strings, allow_wasm, check, strings_message, wasm_message] =
+  const unofficial_napi_code_generation_policy defaults{
+      sizeof(defaults), UNOFFICIAL_NAPI_CODE_GENERATION_POLICY_VERSION,
+      true, true, nullptr, nullptr, nullptr};
+  const auto& [size, version, allow_strings, allow_wasm, check, strings_message, wasm_message] =
       policy ? *policy : defaults;
   auto message = [&](napi_value value, v8::Local<v8::String>* out) {
     if (IsNullish(env, value)) return true;
