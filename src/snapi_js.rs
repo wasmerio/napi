@@ -7442,6 +7442,9 @@ pub unsafe extern "C" fn snapi_bridge_get_all_property_names(
     let Some(object) = state.agent.get(obj_id) else {
         return NAPI_INVALID_ARG;
     };
+    if !matches!(mode, 0 | 1) || !matches!(conversion, 0 | 1) {
+        return NAPI_INVALID_ARG;
+    }
     match wasmer_napi_get_all_property_names(object, mode, filter, conversion) {
         Ok(keys) => {
             let id = state.agent.insert(keys.into());

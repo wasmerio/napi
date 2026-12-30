@@ -785,6 +785,20 @@ TEST_F(Test21General, ProviderFiltersIndexedPropertyNamesInBulk) {
   ASSERT_EQ(napi_get_array_length(s.env, keys, &length), napi_ok);
   ASSERT_EQ(length, 2u);
 
+  // Values the provider does not know: Node ignores a filter bit, and refuses a mode or a
+  // conversion.
+  napi_value same_keys = nullptr;
+  EXPECT_EQ(unofficial_napi_get_own_non_index_properties(s.env, source, 1u << 5, &same_keys),
+            napi_ok);
+  EXPECT_EQ(napi_get_array_length(s.env, same_keys, &length), napi_ok);
+  EXPECT_EQ(length, 2u);
+  EXPECT_EQ(napi_get_all_property_names(s.env, source, static_cast<napi_key_collection_mode>(2),
+                                        napi_key_all_properties, napi_key_keep_numbers, &keys),
+            napi_invalid_arg);
+  EXPECT_EQ(napi_get_all_property_names(s.env, source, napi_key_own_only, napi_key_all_properties,
+                                        static_cast<napi_key_conversion>(2), &keys),
+            napi_invalid_arg);
+
   bool saw_visible = false;
   bool saw_symbol = false;
   for (uint32_t index = 0; index < length; ++index) {

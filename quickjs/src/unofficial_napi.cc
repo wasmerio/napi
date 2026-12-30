@@ -1387,6 +1387,8 @@ extern "C"
         if (realm_status != napi_ok)
             return realm_status;
         if (options->source_text == nullptr || options->filename == nullptr ||
+            options->shape < unofficial_napi_bytecode_shape_script ||
+            options->shape > unofficial_napi_bytecode_shape_module ||
             (options->cache_policy != unofficial_napi_bytecode_cache_compile_on_reject &&
              options->cache_policy != unofficial_napi_bytecode_cache_validate_only))
             return napi_invalid_arg;

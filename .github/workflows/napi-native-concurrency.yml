@@ -110,7 +110,7 @@ jobs:
           --test guest_callbacks --test guest_cache_callbacks --test guest_c_strings
           --test guest_memory --test guest_memory_pressure --test guest_code_generation
           --test guest_lazy_properties --test guest_fatal_error --test guest_engine_limits
-          --test message_memory
+          --test guest_unknown_inputs --test message_memory
 
       # V8 heap exhaustion in budgeted WAT guests: each must stop its own
       # context, never abort the process.

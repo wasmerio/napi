@@ -70,3 +70,5 @@ jobs:
         run: ./cargo-standalone.sh +nightly test --locked --target wasm32-unknown-unknown --features js --lib -Z build-std=std,panic_abort guest::imports
       - name: Test lazy properties through real guest imports
         run: ./cargo-standalone.sh +nightly test --locked --target wasm32-unknown-unknown --features js --test host_js_lazy_properties -Z build-std=std,panic_abort
+      - name: Check that unknown values are refused
+        run: ./cargo-standalone.sh +nightly test --locked --target wasm32-unknown-unknown --features js --test guest_unknown_inputs -Z build-std=std,panic_abort

@@ -113,6 +113,12 @@ meaning. `include/unofficial_napi_wasm32_abi.h` has their layouts.
 
 All other structs are final. A larger form needs a new function.
 
+A value that a call does not know, of an enum or a set of flags, is
+`napi_invalid_arg`, so that a later version can give it a meaning. The exceptions
+are unknown bits of `napi_key_filter`, and of `napi_property_attributes` in
+Node-API's own calls: they are ignored, as in Node. `tests/guest_unknown_inputs.rs`
+has a row for each other input.
+
 | Struct | Bytes | Fields at |
 |---|---|---|
 | `napi_property_descriptor` | 32 | `utf8name` 0, `name` 4, `method` 8, `getter` 12, `setter` 16, `value` 20, `attributes` 24, `data` 28 |

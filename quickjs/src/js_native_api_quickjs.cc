@@ -2612,6 +2612,10 @@ extern "C"
                                                      napi_value *result)
   {
     NAPI_QUICKJS_RETURN_IF_TERMINATING(env);
+    if ((key_mode != napi_key_include_prototypes && key_mode != napi_key_own_only) ||
+        (key_conversion != napi_key_keep_numbers &&
+         key_conversion != napi_key_numbers_to_strings))
+      return napi_util__::invalid_arg(env);
     return napi_util__::get_property_names(env, object, key_mode, key_filter, key_conversion, result);
   }
 

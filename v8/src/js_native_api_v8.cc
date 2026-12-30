@@ -3038,6 +3038,11 @@ napi_status NAPI_CDECL napi_get_all_property_names(napi_env env,
   if (!CheckValue(env, object) || result == nullptr) return InvalidArg(env);
   v8::Local<v8::Value> target = napi_v8_unwrap_value(object);
   if (!target->IsObject()) return napi_object_expected;
+  if ((key_mode != napi_key_include_prototypes && key_mode != napi_key_own_only) ||
+      (key_conversion != napi_key_keep_numbers &&
+       key_conversion != napi_key_numbers_to_strings)) {
+    return InvalidArg(env);
+  }
 
   v8::KeyCollectionMode collection_mode =
       (key_mode == napi_key_own_only) ? v8::KeyCollectionMode::kOwnOnly

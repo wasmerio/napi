@@ -958,7 +958,8 @@ NAPI_EXTENSION_WASMER_EXTERN void unofficial_napi_message_drop(unofficial_napi_m
 
 // Returns own property keys while filtering indexed elements inside the
 // provider. This bulk operation avoids materializing every array index and
-// crossing the guest/host boundary once per key.
+// crossing the guest/host boundary once per key. `filter_bits` are those of
+// napi_key_filter. Other bits are ignored, as in Node.
 NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_get_own_non_index_properties(
     napi_env env,
     napi_value value,
