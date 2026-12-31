@@ -213,11 +213,16 @@ napi_status napi_buffer__::adopt_native_buffer(JSValueConst value)
     return napi_invalid_arg;
   if (!has_typed_array_backing(value))
     return napi_invalid_arg;
-  if (refresh_global_buffer_prototype() && set_cached_prototype(value))
+  if (set_buffer_prototype(value))
     return napi_ok;
 
   native_buffers_.push_back(JS_DupValue(context_, value));
   return napi_ok;
+}
+
+bool napi_buffer__::set_buffer_prototype(JSValueConst value)
+{
+  return refresh_global_buffer_prototype() && set_cached_prototype(value);
 }
 
 bool napi_buffer__::is_buffer(JSValueConst value)

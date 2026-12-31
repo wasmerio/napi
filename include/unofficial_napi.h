@@ -1258,9 +1258,12 @@ NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_notify_datetime_configu
 
 // Unofficial helper. Creates the native internalBinding('serdes') object
 // containing Serializer and Deserializer constructors. Serializer's
-// releaseBuffer returns a plain Uint8Array over its own ArrayBuffer, never a
-// Buffer: an embedder whose API promises one (v8.serialize) gives it its
-// Buffer.prototype.
+// releaseBuffer returns a Buffer over its own ArrayBuffer, as Node's does: a
+// Uint8Array with the Buffer.prototype of the env's own realm, read from its
+// global as napi_create_buffer reads it. Where there is no Buffer yet, it is a
+// plain Uint8Array. An embedder may set the prototype again. If the guest
+// replaces that global Buffer, or reading it throws, the outcome is
+// unspecified: engines differ, and one may keep the first prototype it found.
 NAPI_EXTENSION_WASMER_EXTERN napi_status unofficial_napi_create_serdes_binding(napi_env env,
                                                               napi_value* result_out);
 

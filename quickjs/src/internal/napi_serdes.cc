@@ -285,8 +285,8 @@ namespace quickjs::detail
             return nullptr;
         }
 
-        // A plain Uint8Array: Buffer is the embedder's, which gives it its
-        // prototype where its API promises a Buffer (v8.serialize).
+        // A Buffer, unlike what the other calls that return bytes make:
+        // embedders return it from v8.serialize() as it is.
         const size_t size = serializer->bytes.size();
         void *data = nullptr;
         napi_value arraybuffer = nullptr;
@@ -296,6 +296,7 @@ namespace quickjs::detail
             return nullptr;
         if (size > 0)
             std::memcpy(data, serializer->bytes.data(), size);
+        env->buffers().set_buffer_prototype(napi_quickjs_value_inner(env, result));
         serializer->bytes.clear();
         return result;
     }

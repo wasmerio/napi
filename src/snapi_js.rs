@@ -1883,7 +1883,7 @@ export function wasmer_napi_release_message(handle) {
 export function wasmer_napi_message_scope() {
   return wasmerNapiHostCapiMessageScope?.() ?? 0;
 }
-export function wasmer_napi_create_serdes_binding() {
+export function wasmer_napi_create_serdes_binding(context) {
   class Serializer {
     constructor() {
       this.chunks = [];
@@ -1910,7 +1910,7 @@ export function wasmer_napi_create_serdes_binding() {
         offset += chunk.byteLength;
       }
       this.chunks = [];
-      return out;
+      return wasmer_napi_buffer_view(context, out.buffer, 0, length);
     }
     transferArrayBuffer() {}
     writeUint32(value) { this.chunks.push(wasmerNapiU32(value)); }
@@ -2172,7 +2172,7 @@ extern "C" {
     fn wasmer_napi_release_message(handle: u32);
     fn wasmer_napi_message_scope() -> u32;
     #[wasm_bindgen(catch)]
-    fn wasmer_napi_create_serdes_binding() -> Result<JsValue, JsValue>;
+    fn wasmer_napi_create_serdes_binding(context: &JsValue) -> Result<JsValue, JsValue>;
 }
 
 #[wasm_bindgen(inline_js = r#"
@@ -5861,7 +5861,7 @@ pub unsafe extern "C" fn snapi_bridge_unofficial_create_serdes_binding(
     let Ok(state) = (unsafe { env_mut(env) }) else {
         return NAPI_INVALID_ARG;
     };
-    match wasmer_napi_create_serdes_binding() {
+    match wasmer_napi_create_serdes_binding(&state.global_context) {
         Ok(binding) => {
             let id = state.agent.insert(binding);
             unsafe { write(out_id, id) }.map_or_else(|error| error, |()| NAPI_OK)
