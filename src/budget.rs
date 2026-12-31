@@ -1997,7 +1997,7 @@ mod tests {
                 let memory =
                     Memory::new(store, MemoryType::new(1, Some(4), false).unwrap()).unwrap();
                 let imports = imports! { "env" => { "memory" => memory } };
-                Instance::new(store, &module, &imports)
+                Instance::new(store, &module, &imports).map_err(|error| error.to_string())
             };
 
             let instance = instantiate(&mut first).unwrap();
