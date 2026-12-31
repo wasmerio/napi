@@ -17,7 +17,7 @@
 //! does not let an embedder inject a custom [`LinearMemory`] into a
 //! [`wasmer_engine::Memory`] directly (the backend `VMMemory` enum is private), so the
 //! charge is installed one level down, via custom [`Tunables`]: a
-//! [`BudgetedTunables`] wraps [`BaseTunables`] and returns every host memory
+//! [`BudgetedTunables`] wraps [`BaseTunables`] and returns every memory
 //! wrapped in a [`BudgetedMemory`]. Installing those tunables on the engine
 //! (see `cli.rs`) makes `Memory::new` — and therefore the guest's imported
 //! memory — budget-aware with no change to the memory-creation call site.
@@ -1750,15 +1750,13 @@ impl LinearMemory for BudgetedMemory {
     }
 }
 
-/// [`Tunables`] that wrap every host memory in a [`BudgetedMemory`] and clamp a
+/// [`Tunables`] that wrap every memory in a [`BudgetedMemory`] and clamp a
 /// requested memory's maximum to what the budget could ever grant.
 ///
-/// All other logic delegates to the wrapped base tunables — mirroring the
-/// `tunables_limit_memory` example. Module-*defined* memories (created via
-/// `create_vm_memory` into a fixed VM slot) are left to the base tunables in
-/// Phase 1; the edgejs guest *imports* its memory, so it flows through
-/// `create_host_memory` and is charged. The max-pages clamp still bounds the
-/// defined case cheaply.
+/// A memory is charged once, where it is created: one the host makes for a guest
+/// to import in `create_host_memory`, one a module defines in `create_vm_memory`,
+/// for each of the module's instances. All other logic delegates to the wrapped
+/// base tunables, mirroring the `tunables_limit_memory` example.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct BudgetedTunables<T: Tunables> {
     base: T,
@@ -1806,6 +1804,14 @@ impl<T: Tunables> BudgetedTunables<T> {
         }
         Ok(())
     }
+
+    /// `inner`, charged to the budget for as long as it exists.
+    fn charged(&self, inner: VMMemory) -> Result<VMMemory, MemoryError> {
+        let budgeted = BudgetedMemory::new(inner, Arc::clone(&self.budget))?;
+        Ok(VMMemory::from(
+            Box::new(budgeted) as Box<dyn LinearMemory + Send + Sync + 'static>
+        ))
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1825,11 +1831,7 @@ impl<T: Tunables> Tunables for BudgetedTunables<T> {
     ) -> Result<VMMemory, MemoryError> {
         let adjusted = self.adjust_memory(ty);
         self.validate_memory(&adjusted)?;
-        let inner = self.base.create_host_memory(&adjusted, style)?;
-        let budgeted = BudgetedMemory::new(inner, Arc::clone(&self.budget))?;
-        Ok(VMMemory::from(
-            Box::new(budgeted) as Box<dyn LinearMemory + Send + Sync + 'static>
-        ))
+        self.charged(self.base.create_host_memory(&adjusted, style)?)
     }
 
     unsafe fn create_vm_memory(
@@ -1842,10 +1844,11 @@ impl<T: Tunables> Tunables for BudgetedTunables<T> {
         self.validate_memory(&adjusted)?;
         // SAFETY: contract forwarded to base; `vm_definition_location` validity
         // is the caller's responsibility.
-        unsafe {
+        let inner = unsafe {
             self.base
-                .create_vm_memory(&adjusted, style, vm_definition_location)
-        }
+                .create_vm_memory(&adjusted, style, vm_definition_location)?
+        };
+        self.charged(inner)
     }
 
     fn create_host_table(&self, ty: &TableType, style: &TableStyle) -> Result<VMTable, String> {
@@ -1873,7 +1876,9 @@ pub fn budgeted_tunables(budget: Arc<ResourceBudget>) -> BudgetedTunables<BaseTu
 mod tests {
     use super::*;
     use wasmer_engine::sys::{Cranelift, EngineBuilder};
-    use wasmer_engine::{Memory, MemoryType, Pages, Store, WASM_PAGE_SIZE};
+    use wasmer_engine::{
+        Instance, Memory, MemoryType, Module, Pages, Store, TypedFunction, WASM_PAGE_SIZE, imports,
+    };
 
     const PAGE: u64 = WASM_PAGE_SIZE as u64;
 
@@ -1970,6 +1975,48 @@ mod tests {
             0,
             "dropping the store releases the memory's charge"
         );
+    }
+
+    #[test]
+    fn defined_memories_count_towards_the_budget() {
+        for shared in ["", "shared"] {
+            let budget = ResourceBudget::with_memory_limit(6 * PAGE);
+            let mut first = budgeted_store(Arc::clone(&budget));
+            let module = Module::new(
+                &first,
+                format!(
+                    r#"(module
+                      (import "env" "memory" (memory 1 4))
+                      (memory $own 2 8 {shared})
+                      (func (export "grow") (param i32) (result i32)
+                        (memory.grow $own (local.get 0))))"#
+                ),
+            )
+            .unwrap();
+            let instantiate = |store: &mut Store| {
+                let memory =
+                    Memory::new(store, MemoryType::new(1, Some(4), false).unwrap()).unwrap();
+                let imports = imports! { "env" => { "memory" => memory } };
+                Instance::new(store, &module, &imports).map_err(|error| error.to_string())
+            };
+
+            let instance = instantiate(&mut first).unwrap();
+            assert_eq!(budget.memory_charged(), 3 * PAGE, "each memory once");
+            let grow: TypedFunction<i32, i32> =
+                instance.exports.get_typed_function(&first, "grow").unwrap();
+            assert_eq!(grow.call(&mut first, 1).unwrap(), 2);
+            assert_eq!(budget.memory_charged(), 4 * PAGE);
+            assert_eq!(grow.call(&mut first, 3).unwrap(), -1, "over the budget");
+            assert_eq!(budget.memory_charged(), 4 * PAGE);
+
+            // Another store, as each guest thread has, gets a memory of its own.
+            let mut second = Store::new(first.engine().clone());
+            assert!(instantiate(&mut second).is_err(), "no room for 3 pages");
+            drop(second);
+            assert_eq!(budget.memory_charged(), 4 * PAGE);
+            drop((instance, first));
+            assert_eq!(budget.memory_charged(), 0);
+        }
     }
 
     #[test]
