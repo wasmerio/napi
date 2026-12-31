@@ -56,10 +56,14 @@ The other Buffer calls compose from `js_native_api.h`:
 - `napi_get_buffer_info`: `napi_get_typedarray_info` or
   `napi_get_dataview_info`.
 
-napi's own APIs that return bytes return plain Uint8Arrays, never Buffers:
-`unofficial_napi_bytecode_serialize`, `unofficial_napi_module_wrap_create_cached_data`
-and the serdes binding's `Serializer#releaseBuffer`. The embedder gives them
-its Buffer prototype where its API promises a Buffer.
+Two of napi's own APIs that return bytes return plain Uint8Arrays, never
+Buffers: `unofficial_napi_bytecode_serialize` and
+`unofficial_napi_module_wrap_create_cached_data`. The embedder gives them its
+Buffer prototype where its API promises a Buffer. The serdes binding's
+`Serializer#releaseBuffer` returns a Buffer, because released guests return it
+from `v8.serialize()` as it is. It takes `Buffer.prototype` from the env's
+global, like `napi_create_buffer`, and is a plain Uint8Array where there is no
+Buffer.
 
 ## Env cleanup hooks
 

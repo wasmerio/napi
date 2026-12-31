@@ -172,3 +172,21 @@ test('views of another realm, detached views and non-views', () => {
   assert.equal(byteView({}), null);
   assert.equal(byteView(new SharedArrayBuffer(4)).length, 4);
 });
+
+test("the serializer releases a Buffer of the env's realm", () => {
+  const context = load();
+  const local = source => vm.runInContext(source, context);
+  const env = { scopeTarget: {} };
+  const { Serializer } = local('wasmer_napi_create_serdes_binding')(env);
+  const release = () => {
+    const serializer = new Serializer();
+    serializer.writeUint32(7);
+    return serializer.releaseBuffer();
+  };
+  assert.equal(Object.getPrototypeOf(release()), local('Uint8Array.prototype'));
+
+  env.scopeTarget.Buffer = local('(class Buffer extends Uint8Array {})');
+  const released = release();
+  assert.equal(Object.getPrototypeOf(released), env.scopeTarget.Buffer.prototype);
+  assert.deepEqual([...released], [7, 0, 0, 0]);
+});

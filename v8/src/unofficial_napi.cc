@@ -1555,9 +1555,9 @@ void SerializerContext::ReleaseBuffer(const v8::FunctionCallbackInfo<v8::Value>&
       }
     }
     v8::Local<v8::ArrayBuffer> ab = v8::ArrayBuffer::New(isolate, std::move(backing_store));
-    // A plain Uint8Array: Buffer is the embedder's, which gives it its
-    // prototype where its API promises a Buffer (v8.serialize).
-    args.GetReturnValue().Set(v8::Uint8Array::New(ab, 0, serialized.second));
+    // A Buffer, unlike what the other calls that return bytes make: embedders
+    // return it from v8.serialize() as it is.
+    args.GetReturnValue().Set(napi_v8_create_buffer_view(ctx->env_, ab, 0, serialized.second));
 }
 
 void SerializerContext::TransferArrayBuffer(const v8::FunctionCallbackInfo<v8::Value>& args) {

@@ -16,6 +16,9 @@ public:
   void teardown();
 
   napi_status adopt_native_buffer(JSValueConst value);
+  // Gives `value` the env's Buffer.prototype. Without a Buffer in the env it
+  // stays as it is, and is not remembered as adopt_native_buffer would.
+  bool set_buffer_prototype(JSValueConst value);
   bool is_buffer(JSValueConst value);
   napi_status get_buffer_info(JSValueConst value, void **data, size_t *length);
 

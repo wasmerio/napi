@@ -1332,6 +1332,13 @@ v8::Local<v8::Value> napi_v8_unwrap_value(napi_value value) {
   return V8LocalValueFromJsValue(value);
 }
 
+v8::Local<v8::Object> napi_v8_create_buffer_view(napi_env env,
+                                                 v8::Local<v8::ArrayBuffer> ab,
+                                                 size_t offset,
+                                                 size_t length) {
+  return CreateBufferView(env, ab, offset, length);
+}
+
 napi_status napi_v8_create_external_arraybuffer_with_free(
     napi_env env, void* data, size_t byte_length, napi_v8_external_free_callback free_cb,
     void* free_hint, napi_value* result) {

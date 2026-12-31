@@ -351,6 +351,14 @@ napi_value napi_v8_wrap_value(napi_env env, v8::Local<v8::Value> value);
 v8::Local<v8::Value> napi_v8_unwrap_value(napi_value value);
 void napi_v8_finalize_buffer_records(napi_env env);
 
+// A Uint8Array viewing `ab` with the Buffer.prototype of the env's own realm,
+// as napi_create_buffer makes it. It is a plain Uint8Array where that realm has
+// no Buffer.
+v8::Local<v8::Object> napi_v8_create_buffer_view(napi_env env,
+                                                 v8::Local<v8::ArrayBuffer> ab,
+                                                 size_t offset,
+                                                 size_t length);
+
 // napi_create_external_arraybuffer and napi_create_external_buffer for memory
 // that only needs freeing. `free_cb` runs in the backing store's deleter,
 // wherever V8 frees it, so the memory comes back as V8 collects; a user

@@ -986,7 +986,7 @@ TEST_F(Test33TypedArray, SerializerWritesAViewsOwnBytes) {
   ASSERT_EQ(napi_get_typedarray_info(s.env, released, &type, &length, &data, nullptr, nullptr),
             napi_ok);
   EXPECT_EQ(type, napi_uint8_array);
-  // A plain Uint8Array: Buffer is the embedder's to apply.
+  // This env has no Buffer, so it is a plain Uint8Array.
   SetGlobal(s.env, "released", released);
   RunBufferScript(s.env,
                   "globalThis.plain = Object.getPrototypeOf(released) === Uint8Array.prototype &&"
@@ -997,6 +997,41 @@ TEST_F(Test33TypedArray, SerializerWritesAViewsOwnBytes) {
   const auto* bytes = static_cast<const uint8_t*>(data);
   EXPECT_EQ(std::vector<uint8_t>(bytes, bytes + length), expected);
   EXPECT_EQ(GlobalInt(s.env, "calls"), 0) << "a getter the script defined ran";
+}
+
+// Released guests return releaseBuffer's result from v8.serialize() as it is, so
+// it is a Buffer as soon as the env has one. Buffer.from is not called.
+TEST_F(Test33TypedArray, SerializerReleasesABuffer) {
+  EnvScope s(runtime_.get());
+  napi_value serdes = nullptr;
+  ASSERT_EQ(unofficial_napi_create_serdes_binding(s.env, &serdes), napi_ok);
+  SetGlobal(s.env, "serdes", serdes);
+  RunBufferScript(s.env,
+                  "globalThis.release = () => {"
+                  "  const serializer = new serdes.Serializer();"
+                  "  serializer.writeRawBytes(Uint8Array.of(1, 2, 3));"
+                  "  return serializer.releaseBuffer();"
+                  "};"
+                  "globalThis.early = release();"
+                  "globalThis.calls = 0;"
+                  "globalThis.Buffer = class Buffer extends Uint8Array {"
+                  "  static from() { calls++; }"
+                  "};"
+                  "globalThis.released = release();"
+                  "globalThis.empty = new serdes.Serializer().releaseBuffer();"
+                  "const plain = Uint8Array.prototype;"
+                  "globalThis.good = Object.getPrototypeOf(early) === plain &&"
+                  "  Object.getPrototypeOf(released) === Buffer.prototype &&"
+                  "  Object.getPrototypeOf(empty) === Buffer.prototype &&"
+                  "  released.join() === '1,2,3' && empty.length === 0 &&"
+                  "  released.byteOffset === 0 && released.buffer.byteLength === 3"
+                  "  ? 1 : 0;"
+                  // What an embedder that makes the Buffer itself does.
+                  "Object.setPrototypeOf(released, Buffer.prototype);"
+                  "globalThis.again = released instanceof Buffer && released[2] === 3 ? 1 : 0;");
+  EXPECT_EQ(GlobalInt(s.env, "good"), 1);
+  EXPECT_EQ(GlobalInt(s.env, "again"), 1);
+  EXPECT_EQ(GlobalInt(s.env, "calls"), 0) << "Buffer.from ran";
 }
 
 namespace {
