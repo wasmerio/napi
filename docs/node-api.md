@@ -63,7 +63,9 @@ Buffer prototype where its API promises a Buffer. The serdes binding's
 `Serializer#releaseBuffer` returns a Buffer, because released guests return it
 from `v8.serialize()` as it is. It takes `Buffer.prototype` from the env's
 global, like `napi_create_buffer`, and is a plain Uint8Array where there is no
-Buffer.
+Buffer. What happens if the guest replaces that `Buffer`, or if reading it
+throws, is unspecified: engines differ, and one may keep the first prototype it
+found.
 
 ## Env cleanup hooks
 
