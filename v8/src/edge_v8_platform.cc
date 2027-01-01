@@ -880,7 +880,8 @@ class MeteringPageAllocator final : public v8::PageAllocator {
   }
 
   // Lock-free filter for the hot path: V8 heap and code pages live in a few
-  // large process-wide reservations and never take the allocator lock.
+  // large reservations for each isolate group. Those in the table do not take
+  // the allocator lock.
   std::shared_ptr<Region> MaybeFind(void* address) {
     if (tracked_regions_.load(std::memory_order_acquire) == 0) return nullptr;
     const uintptr_t addr = reinterpret_cast<uintptr_t>(address);

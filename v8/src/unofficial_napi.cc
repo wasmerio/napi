@@ -120,8 +120,9 @@ std::atomic<bool> g_managed_runtime_requested{false};
 
 // V8 flags of a process that runs instances on their own lanes. A lane only
 // keeps an instance's background work apart if no V8 state shared between
-// isolates posts work. Every isolate of this build shares one isolate group
-// (it can't create private ones), and V8 shares:
+// isolates posts work. The prebuilt V8 has an isolate group for each isolate,
+// but a V8 built with one shared cage (GetOrCreateIsolateGroup) has one for
+// all. V8 then shares the first two of these, and always the third:
 // - TurboFan's concurrent compiles: one queue and one job per group, so a
 //   worker posted by one instance would run another's compiles on its lane,
 //   and a stopped lane would strand the job for all. --no-concurrent-
