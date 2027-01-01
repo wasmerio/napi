@@ -17,6 +17,10 @@
 #include <libplatform/libplatform.h>
 #include <v8.h>
 
+#ifdef __linux__
+#include <sys/mman.h>
+#endif
+
 namespace {
 
 // EdgeV8Platform::SetForegroundTaskWaker.
@@ -488,6 +492,12 @@ class MeteringPageAllocator final : public v8::PageAllocator {
       // Unattributed (standalone) buffers stay out of the table: they would
       // only crowd out the cages and code range.
       AddExcluded(base, length);
+#ifdef MADV_DONTDUMP
+      // V8 reserves a code range (up to 512 MiB) for each isolate group and
+      // makes all of it accessible, so a core dump would include its unused
+      // pages for every environment. The code in it is left out as well.
+      if (access == kNoAccessWillJitLater) madvise(result, length, MADV_DONTDUMP);
+#endif
     }
     return result;
   }

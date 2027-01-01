@@ -55,6 +55,30 @@ fn page_sizes() -> (usize, usize) {
     (alignment, page)
 }
 
+/// V8's code ranges are large, accessible and mostly unused: a core dump leaves them out.
+#[cfg(target_os = "linux")]
+#[test]
+fn code_ranges_are_not_dumped() {
+    let lane = Lane::new(64 * MIB);
+    let env = lane.env();
+    let maps = std::fs::read_to_string("/proc/self/smaps").unwrap();
+    let (mut size, mut ranges) = (0, 0);
+    for line in maps.lines() {
+        if let Some(kib) = line.strip_prefix("Size:") {
+            size = kib.trim().trim_end_matches(" kB").parse::<u64>().unwrap() * 1024;
+        } else if let Some(flags) = line.strip_prefix("VmFlags:") {
+            let has = |flag| flags.split_whitespace().any(|f| f == flag);
+            if has("ex") && has("wr") && size >= 64 * MIB {
+                assert!(has("dd"), "{size} bytes of code would be dumped");
+                ranges += 1;
+            }
+        }
+    }
+    assert!(ranges > 0);
+    env.release();
+    lane.finish();
+}
+
 #[test]
 fn resizable_buffers_charge_commits_and_deny_softly() {
     let lane = Lane::new(64 * MIB);
