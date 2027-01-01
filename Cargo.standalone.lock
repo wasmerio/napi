@@ -4266,7 +4266,7 @@ dependencies = [
 
 [[package]]
 name = "wasmer-napi"
-version = "0.800.0-alpha.1"
+version = "0.800.0-alpha.2"
 dependencies = [
  "anyhow",
  "cc",
