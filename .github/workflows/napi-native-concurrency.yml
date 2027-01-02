@@ -18,6 +18,7 @@ on:
       - "tests/foreground_task_waker.rs"
       - "tests/concurrent_*.rs"
       - "tests/guest_*.rs"
+      - "tests/v8_core_dump.rs"
       - "tests/v8_page_accounting.rs"
       - "tests/v8_lane/**"
       - "tests/v8_wasm_*.rs"
@@ -38,6 +39,7 @@ on:
       - "tests/foreground_task_waker.rs"
       - "tests/concurrent_*.rs"
       - "tests/guest_*.rs"
+      - "tests/v8_core_dump.rs"
       - "tests/v8_page_accounting.rs"
       - "tests/v8_lane/**"
       - "tests/v8_wasm_*.rs"
@@ -118,7 +120,7 @@ jobs:
         run: ./cargo-standalone.sh test --locked --test v8_heap_limit
 
       - name: Test V8 page accounting
-        run: ./cargo-standalone.sh test --locked --test v8_page_accounting
+        run: ./cargo-standalone.sh test --locked --test v8_page_accounting --test v8_core_dump
 
       - name: Test V8 WebAssembly metering
         run: >-
