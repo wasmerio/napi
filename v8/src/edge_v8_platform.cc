@@ -17,6 +17,10 @@
 #include <libplatform/libplatform.h>
 #include <v8.h>
 
+#ifdef __linux__
+#include <sys/mman.h>
+#endif
+
 namespace {
 
 // EdgeV8Platform::SetForegroundTaskWaker.
@@ -488,6 +492,15 @@ class MeteringPageAllocator final : public v8::PageAllocator {
       // Unattributed (standalone) buffers stay out of the table: they would
       // only crowd out the cages and code range.
       AddExcluded(base, length);
+#ifdef MADV_DONTDUMP
+      // A core dump would include the unused rest of V8's reservations for
+      // each isolate group: its cage (4 GiB) and its code range (up to
+      // 512 MiB, all of it accessible). V8 marks the heap pages it uses in
+      // the cage as dumpable.
+      if (length == kCageLength || access == kNoAccessWillJitLater) {
+        madvise(result, length, MADV_DONTDUMP);
+      }
+#endif
     }
     return result;
   }
@@ -640,6 +653,8 @@ class MeteringPageAllocator final : public v8::PageAllocator {
  private:
   // Buffer reservations use the OS page size or the 64 KiB wasm page size.
   static constexpr size_t kMaxBufferAlignment = kWasmPageSize;
+  // The cage of an isolate group.
+  static constexpr uint64_t kCageLength = uint64_t{4} << 30;
   // V8's own cages are aligned to (at least) their 4 GiB size.
   static constexpr size_t kLargeAlignment = size_t{1} << 30;
   static constexpr size_t kLargeLength = size_t{64} << 20;
@@ -870,7 +885,8 @@ class MeteringPageAllocator final : public v8::PageAllocator {
   }
 
   // Lock-free filter for the hot path: V8 heap and code pages live in a few
-  // large process-wide reservations and never take the allocator lock.
+  // large reservations for each isolate group. Those in the table do not take
+  // the allocator lock.
   std::shared_ptr<Region> MaybeFind(void* address) {
     if (tracked_regions_.load(std::memory_order_acquire) == 0) return nullptr;
     const uintptr_t addr = reinterpret_cast<uintptr_t>(address);

@@ -493,3 +493,21 @@ if(_napi_test_engine STREQUAL "v8")
     COMMAND napi_v8_foreground_task_waker_test)
   set_tests_properties(napi_v8.foreground_task_waker PROPERTIES TIMEOUT 120)
 endif()
+
+if(_napi_test_engine STREQUAL "v8")
+  add_executable(napi_v8_many_isolates_test src/v8_many_isolates_test.cc)
+  target_include_directories(napi_v8_many_isolates_test PRIVATE
+    "${NAPI_INCLUDE_ROOT}"
+    "${${_napi_engine_include_var}}"
+  )
+  target_link_libraries(napi_v8_many_isolates_test PRIVATE
+    ${_napi_test_engine_target}
+    "${${_napi_engine_library_var}}"
+  )
+  if(NAPI_V8_DEFINES)
+    target_compile_definitions(napi_v8_many_isolates_test PRIVATE ${NAPI_V8_DEFINES})
+  endif()
+  add_test(NAME napi_v8.many_isolates
+    COMMAND napi_v8_many_isolates_test)
+  set_tests_properties(napi_v8.many_isolates PROPERTIES TIMEOUT 120)
+endif()
