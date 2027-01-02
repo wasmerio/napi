@@ -8,15 +8,19 @@
 #include <thread>
 #include <vector>
 
+#include <v8.h>
+
 #include "js_native_api.h"
 #include "unofficial_napi.h"
 
 namespace {
 
+// Less than 64: kScript writes it as one byte of WebAssembly.
 constexpr int kEnvs = 24;
 
 // Allocates, and runs compiled JavaScript, a compiled regular expression and
-// compiled WebAssembly. SEED differs between the envs.
+// compiled WebAssembly. SEED differs between the envs, also in the WebAssembly:
+// V8 compiles equal modules once.
 constexpr char kScript[] = R"JS(
   const kept = Array.from({length: 50000}, (_, i) => ({value: i + SEED}));
   function sum(list) {
@@ -29,11 +33,11 @@ constexpr char kScript[] = R"JS(
   let digits = '';
   for (let i = 0; i < 20; ++i) digits = /^(\d+)-([a-z]+)$/.exec(SEED + '-abc')[1];
   const add = new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([
-    0, 97, 115, 109, 1, 0, 0, 0, 1, 7, 1, 96, 2, 127, 127, 1, 127, 3, 2, 1, 0,
-    7, 7, 1, 3, 97, 100, 100, 0, 0, 10, 9, 1, 7, 0, 32, 0, 32, 1, 106, 11,
+    0, 97, 115, 109, 1, 0, 0, 0, 1, 6, 1, 96, 1, 127, 1, 127, 3, 2, 1, 0,
+    7, 7, 1, 3, 97, 100, 100, 0, 0, 10, 9, 1, 7, 0, 32, 0, 65, SEED, 106, 11,
   ]))).exports.add;
   total === 50000 * 49999 / 2 + 50000 * SEED && digits === String(SEED) &&
-      add(SEED, 1) === SEED + 1;
+      add(1) === SEED + 1;
 )JS";
 
 bool RunScript(napi_env env, int seed) {
@@ -54,6 +58,11 @@ int main() {
   runtime.version = UNOFFICIAL_NAPI_RUNTIME_OPTIONS_VERSION;
   if (unofficial_napi_configure_runtime(&runtime) != napi_ok) {
     std::fprintf(stderr, "could not configure the runtime\n");
+    return 1;
+  }
+
+  if (!v8::IsolateGroup::CanCreateNewGroups()) {
+    std::fprintf(stderr, "this V8 has one cage for all isolates\n");
     return 1;
   }
 
