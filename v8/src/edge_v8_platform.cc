@@ -493,10 +493,10 @@ class MeteringPageAllocator final : public v8::PageAllocator {
       // only crowd out the cages and code range.
       AddExcluded(base, length);
 #ifdef MADV_DONTDUMP
-      // V8 reserves a code range (up to 512 MiB) for each isolate group and
-      // makes all of it accessible, so a core dump would include its unused
-      // pages for every environment. The code in it is left out as well.
-      if (access == kNoAccessWillJitLater) madvise(result, length, MADV_DONTDUMP);
+      // A core dump would include the unused rest of V8's reservations for
+      // each isolate group: its cage (4 GiB) and its code range (up to
+      // 512 MiB, all of it accessible).
+      madvise(result, length, MADV_DONTDUMP);
 #endif
     }
     return result;
