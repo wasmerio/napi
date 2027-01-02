@@ -68,6 +68,16 @@ jobs:
       - name: Test native V8 N-API
         run: make test-napi CMAKE_BUILD_TYPE=Release JOBS=4 TEST_JOBS=4
 
+      # A signed release can use the hardened runtime, which has its own rules
+      # for memory that holds compiled code.
+      - name: Test many isolates under the hardened runtime
+        run: |
+          test=$(find build-napi-v8 -name napi_v8_many_isolates_test -type f)
+          /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.allow-jit bool true' jit.plist
+          codesign --force --sign - --options runtime --entitlements jit.plist "$test"
+          codesign --display --verbose "$test" 2>&1 | grep 'flags=.*runtime'
+          "$test"
+
       - name: sccache stats
         if: always()
         run: sccache --show-stats || true
